@@ -22,8 +22,6 @@
     KEY_CHUP: 'Channel +', KEY_CHDOWN: 'Channel -', KEY_SOURCE: 'Source',
     KEY_UP: 'Up', KEY_DOWN: 'Down', KEY_LEFT: 'Left', KEY_RIGHT: 'Right',
     KEY_ENTER: 'OK', KEY_RETURN: 'Back', KEY_HOME: 'Home', KEY_MENU: 'Menu',
-    KEY_0: '0', KEY_1: '1', KEY_2: '2', KEY_3: '3', KEY_4: '4',
-    KEY_5: '5', KEY_6: '6', KEY_7: '7', KEY_8: '8', KEY_9: '9',
   };
   const REPEATABLE = new Set(['KEY_VOLUP', 'KEY_VOLDOWN', 'KEY_CHUP', 'KEY_CHDOWN', 'KEY_UP', 'KEY_DOWN', 'KEY_LEFT', 'KEY_RIGHT']);
   const SOURCES = ['TV', 'HDMI 1', 'HDMI 2', 'USB'];
@@ -94,7 +92,6 @@
 
     reset(persist = true) {
       this.state = { power: true, volume: 20, muted: false, channel: 1, sourceIdx: 0, app: '', video: null };
-      this.digits = '';
       if (persist) this.save();
     }
 
@@ -120,7 +117,6 @@
       if (!name) throw new Error(`Unsupported app "${slug}"`);
       if (!this.state.power) throw new Error(`Cannot open ${name}: TV is powered off`);
       this.seq++;
-      this.digits = '';
       this.state.app = name;
       this.state.video = null;
       this.save();
@@ -134,26 +130,15 @@
       if (!s.power && key !== 'KEY_POWER') return this.snapshot(key);
 
       if (APP_CLOSING_KEYS.has(key)) { s.app = ''; s.video = null; }
-      const digit = /^KEY_(\d)$/.exec(key);
-      if (digit) {
-        s.app = '';
-        s.video = null;
-        if (this.digits.length >= 3) this.digits = '';
-        this.digits += digit[1];
-        const n = parseInt(this.digits, 10);
-        if (n >= 1) s.channel = n;
-      } else {
-        this.digits = '';
-        switch (key) {
-          case 'KEY_POWER': s.power = !s.power; break;
-          case 'KEY_VOLUP': s.volume = Math.min(100, s.volume + 1); s.muted = false; break;
-          case 'KEY_VOLDOWN': s.volume = Math.max(0, s.volume - 1); break;
-          case 'KEY_MUTE': s.muted = !s.muted; break;
-          case 'KEY_CHUP': s.channel++; break;
-          case 'KEY_CHDOWN': s.channel = Math.max(1, s.channel - 1); break;
-          case 'KEY_SOURCE': s.sourceIdx = (s.sourceIdx + 1) % SOURCES.length; break;
-          default: break;
-        }
+      switch (key) {
+        case 'KEY_POWER': s.power = !s.power; break;
+        case 'KEY_VOLUP': s.volume = Math.min(100, s.volume + 1); s.muted = false; break;
+        case 'KEY_VOLDOWN': s.volume = Math.max(0, s.volume - 1); break;
+        case 'KEY_MUTE': s.muted = !s.muted; break;
+        case 'KEY_CHUP': s.channel++; break;
+        case 'KEY_CHDOWN': s.channel = Math.max(1, s.channel - 1); break;
+        case 'KEY_SOURCE': s.sourceIdx = (s.sourceIdx + 1) % SOURCES.length; break;
+        default: break;
       }
       this.save();
       return this.snapshot(key);
@@ -718,7 +703,7 @@
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (k === '/') { e.preventDefault(); openSearch(); return; }
     if (k === 'y') { e.preventDefault(); if (e.repeat) return; launchApp('youtube', null, el.remote.querySelector('[data-app="youtube"]')); return; }
-    const key = /^[0-9]$/.test(k) ? `KEY_${k}` : KEYMAP[k];
+    const key = KEYMAP[k];
     if (!key) return;
     if (k === 'Enter' && document.activeElement && document.activeElement.matches('[data-key], [data-app]')) return;
     e.preventDefault();

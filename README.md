@@ -12,7 +12,7 @@ Control a Samsung Smart TV from an **Android app** (no accounts, no server) or f
 
 - **Android remote app** (`android/`): finds the TV on Wi-Fi (SSDP and a subnet scan), pairs once, then works as a full remote with YouTube launch and search. No Telegram or server needed; the APK is built in GitHub Actions and attached to releases.
 
-- **Web remote**: a drawn TV preview (power, channel, volume bar, mute, input source, on-screen key toasts) above a realistic remote (power, volume, mute, channels, D-pad + OK, back, home, menu, source, number pad, YouTube, video search). Served by the bot itself on the home network — `/web` replies with a personal link. Optionally a Telegram Mini App (needs HTTPS), and published to GitHub Pages with a built-in demo TV.
+- **Web remote**: a drawn TV preview (power, channel, volume bar, mute, input source, on-screen key toasts) above a realistic remote (power, volume, mute, channels, D-pad + OK, back, home, menu, source, YouTube, video search). Served by the bot itself on the home network — `/web` replies with a personal link. Optionally a Telegram Mini App (needs HTTPS), and published to GitHub Pages with a built-in demo TV.
 - **Runs on an Android phone** in Termux: static release binaries, a one-line installer, wake lock and autostart via Termux:Boot.
 - **Inline remote control keyboard**: Power, Source, Mute, Volume `+/-`, Channel `+/-`, directional arrows, `OK`, `Back`, `Home`, `Menu`, `YouTube`.
 - **YouTube**: open the YouTube app on the TV, or search videos (`/yt <query>` in the bot, 🔍 **Search** in the web remote) and play the chosen one on the TV. Search works without an API key; set `YOUTUBE_API_KEY` to use the official YouTube Data API instead.
@@ -48,7 +48,6 @@ Control a Samsung Smart TV from an **Android app** (no accounts, no server) or f
 
 - Полный пульт:
   - питание, громкость, Mute, каналы;
-  - цифры 0–9;
   - стрелки и OK;
   - Back, Home, Menu, Source.
 - Аппаратные кнопки громкости телефона управляют громкостью телевизора, пока приложение открыто.
@@ -112,7 +111,7 @@ Control a Samsung Smart TV from an **Android app** (no accounts, no server) or f
    Скрипт спросит токен бота, ваш ID и IP телевизора, проверит, что ТВ отвечает, скачает бинарник из [последнего релиза](https://github.com/sergey-telpuk/rtv/releases/latest), запустит бота, включит `termux-wake-lock` и автозапуск через Termux:Boot.
 6. **Батарея.** Настройки Android → Приложения → Termux → Батарея → «Без ограничений». На Xiaomi, Huawei и Honor дополнительно включите для Termux «Автозапуск». Иначе Android может остановить бота.
 7. **Сопряжение с ТВ.** Отправьте боту `/start` и нажмите любую кнопку. На экране телевизора появится запрос `RTV Telegram Bot`: выберите **«Разрешить»** пультом. Это нужно один раз, токен сохранится в `~/rtv/.tv_token`.
-8. **Веб-пульт.** Отправьте боту `/web` и откройте ссылку на телефоне или компьютере, подключённом к той же Wi-Fi. В веб-пульте есть нарисованный ТВ, цифры, поиск YouTube и запуск видео. Ссылка личная и действует 30 дней; новую можно получить командой `/web`.
+8. **Веб-пульт.** Отправьте боту `/web` и откройте ссылку на телефоне или компьютере, подключённом к той же Wi-Fi. В веб-пульте есть нарисованный ТВ, поиск YouTube и запуск видео. Ссылка личная и действует 30 дней; новую можно получить командой `/web`.
 
 **YouTube**: кнопка ▶️ YouTube открывает приложение на ТВ. `/yt запрос` присылает результаты кнопками, нажатие на кнопку запускает видео на ТВ. В веб-пульте то же через кнопку «Search». API-ключ не нужен.
 
