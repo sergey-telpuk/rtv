@@ -2,9 +2,6 @@ package tv
 
 import (
 	"context"
-	"crypto/tls"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -24,6 +21,7 @@ const (
 	defaultSamsungTLSPort = 8002
 	defaultSamsungWSPort  = 8001
 	defaultHandshakeWait  = 15 * time.Second
+	pairEndpointWait      = 35 * time.Second
 	defaultWriteTimeout   = 5 * time.Second
 )
 
@@ -38,23 +36,24 @@ type SamsungConfig struct {
 	MAC              string
 	HandshakeTimeout time.Duration
 	Dialer           *websocket.Dialer
+	// Fallback lets the driver try the other remote channel (wss:8002 / ws:8001) when the
+	// configured one cannot be reached, and remember the one that works.
+	Fallback bool
 }
 
 // SamsungController controls a Samsung Smart TV over the Tizen WebSocket API (ports 8001/8002).
 type SamsungController struct {
-	cfg    SamsungConfig
-	dialer *websocket.Dialer
+	cfg SamsungConfig
 
-	mu    sync.Mutex
-	conn  *websocket.Conn
-	token string
-}
+	// cancelMu guards cancelPair, which Close uses to stop a pairing that holds mu while it waits
+	// for the user.
+	cancelMu   sync.Mutex
+	cancelPair context.CancelFunc
 
-type samsungEvent struct {
-	Event string `json:"event"`
-	Data  struct {
-		Token string `json:"token"`
-	} `json:"data"`
+	mu        sync.Mutex
+	conn      *websocket.Conn
+	token     string
+	pairTrace []RemoteAttempt
 }
 
 type samsungKeyCommand struct {
@@ -88,15 +87,6 @@ func NewSamsungController(cfg SamsungConfig) (*SamsungController, error) {
 		cfg.HandshakeTimeout = defaultHandshakeWait
 	}
 
-	dialer := cfg.Dialer
-	if dialer == nil {
-		dialer = &websocket.Dialer{
-			HandshakeTimeout: cfg.HandshakeTimeout,
-			// Samsung Smart TVs serve a self-signed certificate on port 8002.
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
-		}
-	}
-
 	token := strings.TrimSpace(cfg.Token)
 	if token == "" && cfg.TokenFile != "" {
 		if data, err := os.ReadFile(cfg.TokenFile); err == nil {
@@ -105,9 +95,8 @@ func NewSamsungController(cfg SamsungConfig) (*SamsungController, error) {
 	}
 
 	return &SamsungController{
-		cfg:    cfg,
-		dialer: dialer,
-		token:  token,
+		cfg:   cfg,
+		token: token,
 	}, nil
 }
 
@@ -126,68 +115,56 @@ func (s *SamsungController) Token() string {
 	return s.token
 }
 
-func (s *SamsungController) endpointURL(token string) string {
-	scheme := "ws"
-	if s.cfg.UseTLS {
-		scheme = "wss"
-	}
-	q := url.Values{}
-	q.Set("name", base64.StdEncoding.EncodeToString([]byte(s.cfg.AppName)))
-	if token != "" {
-		q.Set("token", token)
-	}
-	return fmt.Sprintf("%s://%s:%d/api/v2/channels/samsung.remote.control?%s",
-		scheme, s.cfg.Host, s.cfg.Port, q.Encode())
+func (s *SamsungController) endpoint() Endpoint {
+	return Endpoint{TLS: s.cfg.UseTLS, Port: s.cfg.Port}
 }
 
+// Endpoint returns the remote channel in use (after Pair, the one that worked).
+func (s *SamsungController) Endpoint() Endpoint {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.endpoint()
+}
+
+// PairTrace returns the attempts of the last Pair call, newest last.
+func (s *SamsungController) PairTrace() []RemoteAttempt {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]RemoteAttempt(nil), s.pairTrace...)
+}
+
+func (s *SamsungController) adopt(sess remoteSession, ep Endpoint) {
+	s.cfg.UseTLS, s.cfg.Port = ep.TLS, ep.Port
+	if sess.token != "" && sess.token != s.token {
+		s.token = sess.token
+		_ = s.persistToken(s.token)
+	}
+	s.conn = sess.conn
+}
+
+// connectLocked opens the remote channel for key presses. With Fallback it also tries the other
+// channel when the configured one cannot be reached.
 func (s *SamsungController) connectLocked(ctx context.Context) error {
 	if s.conn != nil {
 		return nil
 	}
-
-	endpoint := s.endpointURL(s.token)
-	conn, _, err := s.dialer.DialContext(ctx, endpoint, nil)
-	if err != nil {
-		return fmt.Errorf("connect to samsung tv at %s:%d: %w", s.cfg.Host, s.cfg.Port, err)
+	endpoints := []Endpoint{s.endpoint()}
+	if s.cfg.Fallback {
+		endpoints = append(endpoints, s.endpoint().other())
 	}
-
-	deadline := time.Now().Add(s.cfg.HandshakeTimeout)
-	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
-		deadline = ctxDeadline
-	}
-	_ = conn.SetReadDeadline(deadline)
-
-	_, payload, err := conn.ReadMessage()
-	if err != nil {
-		_ = conn.Close()
-		return fmt.Errorf("read samsung tv handshake: %w", err)
-	}
-	_ = conn.SetReadDeadline(time.Time{})
-
-	var evt samsungEvent
-	if err := json.Unmarshal(payload, &evt); err != nil {
-		_ = conn.Close()
-		return fmt.Errorf("decode samsung tv handshake: %w", err)
-	}
-
-	switch evt.Event {
-	case "ms.channel.connect":
-		if evt.Data.Token != "" && evt.Data.Token != s.token {
-			s.token = evt.Data.Token
-			_ = s.persistToken(s.token)
+	var attempts []RemoteAttempt
+	for _, ep := range endpoints {
+		sess := dialRemote(ctx, s.cfg.Dialer, s.cfg.Host, ep, s.cfg.AppName, s.token, s.cfg.HandshakeTimeout, false)
+		attempts = append(attempts, sess.attempt)
+		if sess.conn != nil {
+			s.adopt(sess, ep)
+			return nil
 		}
-		s.conn = conn
-		return nil
-	case "ms.channel.unauthorized":
-		_ = conn.Close()
-		return errors.New("samsung tv rejected connection: approve the prompt on the TV screen")
-	case "ms.channel.timeOut":
-		_ = conn.Close()
-		return errors.New("samsung tv pairing timed out: approve the prompt on the TV screen and try again")
-	default:
-		_ = conn.Close()
-		return fmt.Errorf("unexpected samsung tv handshake event: %q", evt.Event)
+		if sess.attempt.Outcome == OutcomeUnauthorized || sess.attempt.Outcome == OutcomeTimeout {
+			break
+		}
 	}
+	return newPairError(attempts)
 }
 
 func (s *SamsungController) persistToken(token string) error {
@@ -205,11 +182,56 @@ func (s *SamsungController) persistToken(token string) error {
 
 // Pair connects to the TV so it shows its "Allow" prompt, and returns once the user accepted
 // (the pairing token is then saved to TokenFile). An already paired TV accepts right away.
+// It tries wss:8002 first, then ws:8001, and fails with a *PairError holding what each said.
 func (s *SamsungController) Pair(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.cancelMu.Lock()
+	s.cancelPair = cancel
+	s.cancelMu.Unlock()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closeConnLocked()
-	return s.connectLocked(ctx)
+	s.pairTrace = nil
+
+	endpoints := []Endpoint{s.endpoint()}
+	if s.cfg.Fallback {
+		endpoints = []Endpoint{EndpointTLS, EndpointPlain}
+	}
+	deadline := time.Now().Add(s.cfg.HandshakeTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+
+	token := s.token
+	for i := 0; i < len(endpoints); i++ {
+		ep := endpoints[i]
+		remaining := time.Until(deadline)
+		if remaining < time.Second {
+			break
+		}
+		wait := remaining
+		if i < len(endpoints)-1 && wait > pairEndpointWait {
+			wait = pairEndpointWait
+		}
+		sess := dialRemote(ctx, s.cfg.Dialer, s.cfg.Host, ep, s.cfg.AppName, token, wait, true)
+		s.pairTrace = append(s.pairTrace, sess.attempt)
+		switch {
+		case sess.conn != nil:
+			s.adopt(sess, ep)
+			return nil
+		case sess.attempt.Outcome == OutcomeUnauthorized && token != "":
+			// A saved token the TV no longer knows: ask again as a new remote.
+			token = ""
+			s.token = ""
+			i--
+		case sess.attempt.Outcome == OutcomeTimeout:
+			// The TV did show its prompt and nobody answered; another channel would only repeat it.
+			return newPairError(s.pairTrace)
+		}
+	}
+	return newPairError(s.pairTrace)
 }
 
 func (s *SamsungController) SendKey(ctx context.Context, key Key) error {
@@ -351,6 +373,11 @@ func (s *SamsungController) closeConnLocked() {
 }
 
 func (s *SamsungController) Close() error {
+	s.cancelMu.Lock()
+	if s.cancelPair != nil {
+		s.cancelPair()
+	}
+	s.cancelMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closeConnLocked()

@@ -92,3 +92,16 @@ func (s *SwitchableController) Close() error {
 	s.inner = nil
 	return err
 }
+
+// PairTracer is implemented by drivers that keep the attempts of their last Pair call.
+type PairTracer interface {
+	PairTrace() []RemoteAttempt
+}
+
+// EncryptedTV stands in for a 2014–2015 TV that no driver can control.
+type EncryptedTV struct{}
+
+func (EncryptedTV) Name() string                       { return "samsung_encrypted" }
+func (EncryptedTV) SendKey(context.Context, Key) error { return ErrEncryptedTV }
+func (EncryptedTV) Pair(context.Context) error         { return ErrEncryptedTV }
+func (EncryptedTV) Close() error                       { return nil }

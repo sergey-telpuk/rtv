@@ -8,23 +8,30 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sergey-telpuk/rtv/internal/lan"
+	"github.com/sergey-telpuk/rtv/internal/tv"
 )
 
 const (
 	// DriverSamsung is a Tizen TV (2016+) controlled over WebSocket.
 	DriverSamsung = "samsung"
-	// DriverSamsungLegacy is a 2010–2015 TV controlled over TCP port 55000.
+	// DriverSamsungLegacy is a 2010–2013 TV controlled over TCP port 55000.
 	DriverSamsungLegacy = "samsung_legacy"
+	// DriverSamsungEncrypted is a 2014–2015 (H/J) TV that needs encrypted PIN pairing, which is
+	// not supported; it is listed so the app can say so.
+	DriverSamsungEncrypted = "samsung_encrypted"
 
 	tizenPort  = 8001
 	tizenTLS   = 8002
 	legacyPort = 55000
+
+	probeDialTimeout = 2 * time.Second
 
 	ssdpAddr        = "239.255.255.250:1900"
 	ssdpWait        = 2500 * time.Millisecond
@@ -42,6 +49,12 @@ type Device struct {
 	// UseTLS selects wss://:8002, which 2018+ models require for the remote channel.
 	UseTLS bool   `json:"useTLS"`
 	MAC    string `json:"mac,omitempty"`
+	// Year is the model year read from the model name, 0 when unknown.
+	Year int `json:"year,omitempty"`
+	// Power is the PowerState the TV reports ("on" or "standby").
+	Power string `json:"power,omitempty"`
+	// Note explains a TV the app cannot control.
+	Note string `json:"note,omitempty"`
 }
 
 // Discover returns the Samsung TVs that answer SSDP or have a remote control port open in the
@@ -113,32 +126,104 @@ func Probe(ctx context.Context, ip string) (Device, error) {
 	if parsed == nil {
 		return Device{}, fmt.Errorf("%q is not an IP address", ip)
 	}
+	if parsed.To4() == nil {
+		return Device{}, fmt.Errorf("%q is an IPv6 address: use the TV's IPv4 address, like 192.168.1.20", ip)
+	}
 	ip = parsed.String()
 
-	info, err := tizenInfo(ctx, ip)
+	info, secure, err := tizenInfo(ctx, ip)
 	if err == nil {
-		d := Device{IP: ip, Name: info.name(), Model: info.Device.ModelName, Driver: DriverSamsung, MAC: info.Device.WifiMac}
-		if strings.EqualFold(info.Device.TokenAuthSupport, "true") && portOpen(ctx, ip, tizenTLS) {
-			d.UseTLS = true
+		d := Device{
+			IP: ip, Name: info.name(), Model: info.Device.ModelName, Driver: DriverSamsung,
+			MAC: info.Device.WifiMac, Year: ModelYear(info.Device.ModelName, info.Device.Model), Power: info.Device.PowerState,
 		}
+		// 2018+ models only accept the secure channel; a slow answer from port 8002 must not
+		// demote them to the plain one, which they silently ignore.
+		d.UseTLS = secure || strings.EqualFold(info.Device.TokenAuthSupport, "true") || portOpenWithin(ctx, ip, tizenTLS, probeDialTimeout)
 		if d.Name == "" {
 			d.Name = "Samsung TV"
 		}
 		return d, nil
 	}
-	if portOpen(ctx, ip, legacyPort) {
-		return Device{IP: ip, Name: "Samsung TV (2010–2015)", Driver: DriverSamsungLegacy}, nil
+	if portOpenWithin(ctx, ip, legacyPort, probeDialTimeout) {
+		return Device{IP: ip, Name: "Samsung TV (2010–2013)", Driver: DriverSamsungLegacy}, nil
 	}
-	return Device{}, fmt.Errorf("no Samsung TV answers at %s", ip)
+	if looksEncrypted(ctx, ip) {
+		return Device{
+			IP: ip, Name: "Samsung TV (2014–2015)", Driver: DriverSamsungEncrypted, Year: 2014,
+			Note: "2014–2015 (H/J series) TVs use encrypted PIN pairing, which RTV Remote does not support.",
+		}, nil
+	}
+	return Device{}, fmt.Errorf("No Samsung TV answers at %s (remote-control ports 8001, 8002 and 55000 are closed or blocked)", ip)
 }
+
+// looksEncrypted reports whether ip has the ports of a 2014–2015 Samsung TV (8080 plus one of
+// 8000, 7676 and 9197) but no /api/v2/.
+func looksEncrypted(ctx context.Context, ip string) bool {
+	if !portOpenWithin(ctx, ip, 8080, probeDialTimeout) {
+		return false
+	}
+	for _, p := range []int{8000, 7676, 9197} {
+		if portOpenWithin(ctx, ip, p, probeDialTimeout) {
+			return true
+		}
+	}
+	return false
+}
+
+// ModelYear returns the model year of a TV from its modelName (UE55KU6000: K = 2016,
+// QE55Q60RAUXRU: R = 2019) or, failing that, from the REST "model" code that starts with the
+// year ("19_MUSELLIM_UHD"). It returns 0 when neither says. The letters C and D were used in
+// 2010–2011 and again in 2023–2024; they are read as the recent years.
+func ModelYear(modelName, code string) int {
+	if y := yearFromName(modelName); y != 0 {
+		return y
+	}
+	if len(code) > 3 && code[2] == '_' && code[0] >= '0' && code[0] <= '9' && code[1] >= '0' && code[1] <= '9' {
+		return 2000 + int(code[0]-'0')*10 + int(code[1]-'0')
+	}
+	return 0
+}
+
+func yearFromName(model string) int {
+	m := strings.ToUpper(strings.TrimSpace(model))
+	m = strings.TrimPrefix(m, "UE")
+	for _, p := range []string{"UN", "UA", "QE", "QN", "QA", "XA"} {
+		m = strings.TrimPrefix(m, p)
+	}
+	i := 0
+	for i < len(m) && m[i] >= '0' && m[i] <= '9' {
+		i++
+	}
+	if i < 2 || i > 3 || i >= len(m) {
+		return 0
+	}
+	rest := m[i:]
+	letter := byte(0)
+	switch {
+	case modelSeries.MatchString(rest):
+		letter = modelSeries.FindStringSubmatch(rest)[1][0]
+	case modelPlain.MatchString(rest):
+		letter = rest[0]
+	}
+	return modelYears[letter]
+}
+
+var (
+	modelSeries = regexp.MustCompile(`^(?:Q[A-Z]?|LS)\d{1,2}([A-Z])`)
+	modelPlain  = regexp.MustCompile(`^[A-Z]{1,2}\d`)
+	modelYears  = map[byte]int{'E': 2012, 'F': 2013, 'H': 2014, 'J': 2015, 'K': 2016, 'M': 2017, 'N': 2018, 'R': 2019, 'T': 2020, 'A': 2021, 'B': 2022, 'C': 2023, 'D': 2024}
+)
 
 type tizenInfoResponse struct {
 	Name   string `json:"name"`
 	Device struct {
 		Name             string `json:"name"`
 		ModelName        string `json:"modelName"`
+		Model            string `json:"model"`
 		TokenAuthSupport string `json:"TokenAuthSupport"`
 		WifiMac          string `json:"wifiMac"`
+		PowerState       string `json:"PowerState"`
 	} `json:"device"`
 }
 
@@ -150,16 +235,43 @@ func (r tizenInfoResponse) name() string {
 	return strings.TrimSpace(strings.TrimPrefix(name, "[TV]"))
 }
 
-func tizenInfo(ctx context.Context, ip string) (tizenInfoResponse, error) {
+// RESTInfoURLs are the places a Tizen TV serves its /api/v2/ description.
+func RESTInfoURLs(ip string) []string {
+	return []string{
+		fmt.Sprintf("http://%s/api/v2/", net.JoinHostPort(ip, fmt.Sprint(tizenPort))),
+		fmt.Sprintf("https://%s/api/v2/", net.JoinHostPort(ip, fmt.Sprint(tizenTLS))),
+	}
+}
+
+// RESTClient returns an HTTP client that accepts the TV's self-signed certificate.
+func RESTClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: &http.Transport{TLSClientConfig: tv.TLSClientConfig(), DisableKeepAlives: true},
+	}
+}
+
+// tizenInfo reads /api/v2/ from port 8001, then from 8002 (some firmware serves it only there).
+// secure reports that the answer came from 8002.
+func tizenInfo(ctx context.Context, ip string) (info tizenInfoResponse, secure bool, err error) {
+	for i, u := range RESTInfoURLs(ip) {
+		info, err = fetchTizenInfo(ctx, RESTClient(infoTimeout), u)
+		if err == nil {
+			return info, i == 1, nil
+		}
+	}
+	return info, false, err
+}
+
+func fetchTizenInfo(ctx context.Context, client *http.Client, url string) (tizenInfoResponse, error) {
 	var info tizenInfoResponse
 	ctx, cancel := context.WithTimeout(ctx, infoTimeout)
 	defer cancel()
-	url := fmt.Sprintf("http://%s/api/v2/", net.JoinHostPort(ip, fmt.Sprint(tizenPort)))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return info, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return info, err
 	}
@@ -177,7 +289,11 @@ func tizenInfo(ctx context.Context, ip string) (tizenInfoResponse, error) {
 }
 
 func portOpen(ctx context.Context, ip string, port int) bool {
-	d := net.Dialer{Timeout: scanDialTimeout}
+	return portOpenWithin(ctx, ip, port, scanDialTimeout)
+}
+
+func portOpenWithin(ctx context.Context, ip string, port int, timeout time.Duration) bool {
+	d := net.Dialer{Timeout: timeout}
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, fmt.Sprint(port)))
 	if err != nil {
 		return false
@@ -203,7 +319,7 @@ func scanSubnet(ctx context.Context, local net.IP) []string {
 		go func() {
 			defer wg.Done()
 			for ip := range jobs {
-				if portOpen(ctx, ip, tizenPort) || portOpen(ctx, ip, legacyPort) {
+				if portOpen(ctx, ip, tizenPort) || portOpen(ctx, ip, tizenTLS) || portOpen(ctx, ip, legacyPort) {
 					mu.Lock()
 					found = append(found, ip)
 					mu.Unlock()

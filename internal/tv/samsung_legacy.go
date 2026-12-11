@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ const (
 	defaultLegacyPort    = 55000
 	defaultLegacyApp     = "iphone..iapp.samsung"
 	defaultLegacyTimeout = 5 * time.Second
+	legacyPairWait       = 40 * time.Second
 )
 
 // SamsungLegacyConfig configures the legacy Samsung Smart TV TCP remote driver (port 55000, C/D/E/F series).
@@ -92,21 +94,56 @@ func (l *SamsungLegacyController) SendKey(ctx context.Context, key Key) error {
 	return nil
 }
 
-// Pair sends the remote's auth packet, which makes the TV ask for permission the first time.
-// The legacy protocol has no reliable answer, so success only means the TV took the packet.
+// Pair sends the remote's auth packet and waits for the TV's verdict: the TV shows an "Allow"
+// prompt the first time. A TV that answers in an unknown way counts as success, as the protocol
+// is only partly documented.
 func (l *SamsungLegacyController) Pair(ctx context.Context) error {
 	dialer := &net.Dialer{Timeout: l.cfg.Timeout}
 	addr := net.JoinHostPort(l.cfg.Host, fmt.Sprintf("%d", l.cfg.Port))
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return fmt.Errorf("connect to legacy samsung tv at %s: %w", addr, err)
+		return &PairError{Kind: OutcomeRefused, Attempts: []RemoteAttempt{{Endpoint: "tcp:" + addr, Outcome: OutcomeRefused, Detail: err.Error()}}}
 	}
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(l.cfg.Timeout))
+	deadline := time.Now().Add(legacyPairWait)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	_ = conn.SetDeadline(deadline)
 	if _, err := conn.Write(buildLegacyAuthPacket(l.cfg.LocalIP, l.cfg.MAC, l.cfg.AppName)); err != nil {
 		return fmt.Errorf("write legacy auth packet: %w", err)
 	}
-	return nil
+	for {
+		payload, err := readLegacyFrame(conn)
+		if err != nil {
+			return nil
+		}
+		switch {
+		case bytes.Equal(payload, []byte{0x64, 0x00, 0x01, 0x00}):
+			return nil
+		case bytes.Equal(payload, []byte{0x64, 0x00, 0x00, 0x00}):
+			return &PairError{Kind: OutcomeUnauthorized, Attempts: []RemoteAttempt{{Endpoint: "tcp:" + addr, Outcome: OutcomeUnauthorized}}}
+		case len(payload) > 0 && payload[0] == 0x65:
+			return &PairError{Kind: OutcomeTimeout, Attempts: []RemoteAttempt{{Endpoint: "tcp:" + addr, Outcome: OutcomeTimeout}}}
+		}
+	}
+}
+
+func readLegacyFrame(r io.Reader) ([]byte, error) {
+	header := make([]byte, 3)
+	if _, err := io.ReadFull(r, header); err != nil {
+		return nil, err
+	}
+	if _, err := io.ReadFull(r, make([]byte, binary.LittleEndian.Uint16(header[1:]))); err != nil {
+		return nil, err
+	}
+	size := make([]byte, 2)
+	if _, err := io.ReadFull(r, size); err != nil {
+		return nil, err
+	}
+	payload := make([]byte, binary.LittleEndian.Uint16(size))
+	_, err := io.ReadFull(r, payload)
+	return payload, err
 }
 
 // LaunchApp is not available on the legacy port 55000 protocol, which only carries key codes.
