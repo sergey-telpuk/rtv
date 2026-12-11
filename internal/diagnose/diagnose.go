@@ -30,24 +30,29 @@ const (
 	appName      = "RTV Remote"
 )
 
-// diagPorts: 8001 ws/REST (2016+), 8002 wss (2018+), 55000 legacy (2010-2013), 8080/8000
-// encrypted (2014-2015), 9197 DLNA, 7676 Samsung remote receiver.
-var diagPorts = []int{8001, 8002, 55000, 8080, 8000, 9197, 7676}
+// diagPorts: 8001 ws/REST (2016+), 8002 wss (2018+), 55000 legacy (2010-2015 Orsay),
+// 7676/52235 UPnP, 8080/80 DIAL or encrypted (2014-2015), 8000 encrypted, 9197 DLNA.
+var diagPorts = []int{8001, 8002, 55000, 7676, 52235, 8080, 8000, 9197, 80}
 
 // Saved describes what the app knows about the TV before diagnosing.
 type Saved struct {
-	Name     string
-	Driver   string
-	Endpoint string
-	Paired   bool
+	Name                string
+	Driver              string
+	Endpoint            string
+	Paired              bool
+	DIALAppURL          string
 	// LastPair is the trace of the last pairing attempt in this app run.
-	LastPair []tv.RemoteAttempt
+	LastPair            []tv.RemoteAttempt
+	LastLegacyHandshake *tv.LegacyHandshake
 }
 
 // Report is the result: Text is the screenshot-friendly page, Hints the plain-language verdict.
 type Report struct {
-	Text  string   `json:"text"`
-	Hints []string `json:"hints"`
+	Text   string              `json:"text"`
+	Hints  []string            `json:"hints"`
+	Legacy *tv.LegacyHandshake `json:"legacy,omitempty"`
+	UPnP   *discovery.UPnPInfo `json:"upnp,omitempty"`
+	DIAL   *discovery.DIALInfo `json:"dial,omitempty"`
 }
 
 type portResult struct {
@@ -98,12 +103,25 @@ func Run(ctx context.Context, ip string, saved *Saved) Report {
 	var (
 		ports []portResult
 		rests []restResult
+		upnp  discovery.UPnPInfo
+		dial  discovery.DIALInfo
 		wg    sync.WaitGroup
 	)
-	wg.Add(2)
+	wg.Add(3)
 	go func() { defer wg.Done(); ports = checkPorts(ctx, ip) }()
 	go func() { defer wg.Done(); rests = fetchREST(ctx, ip) }()
+	go func() { defer wg.Done(); upnp, dial = discovery.ProbeUPnPAndDIAL(ctx, ip, nil) }()
 	wg.Wait()
+
+	if dial.ApplicationURL == "" && saved != nil && saved.DIALAppURL != "" {
+		dial.ApplicationURL = saved.DIALAppURL
+	}
+	ytDial := discovery.CheckDIALYouTube(ctx, ip, dial.ApplicationURL)
+	dial.YouTubeURL = ytDial.YouTubeURL
+	dial.YouTubeStatus = ytDial.YouTubeStatus
+	dial.YouTubeStatusCode = ytDial.YouTubeStatusCode
+	dial.YouTubeState = ytDial.YouTubeState
+	dial.YouTubeError = ytDial.YouTubeError
 
 	line("")
 	line("PORTS")
@@ -190,6 +208,52 @@ func Run(ctx context.Context, ip string, saved *Saved) Report {
 	line("ENCRYPTED PIN PAIRING (8080 /ws/pairing & 8000 socket.io)")
 	enc8080OK, enc8000OK := probeEncryptedDiag(ctx, ip, open, line)
 
+	var legacyHS *tv.LegacyHandshake
+	if open[55000] {
+		line("")
+		line("LEGACY PORT 55000 HANDSHAKE")
+		cfg := tv.SamsungLegacyConfig{Host: ip, AppName: appName, Timeout: 3 * time.Second}
+		if phone != "unknown" {
+			cfg.LocalIP = phone
+		}
+		hs := tv.ProbeLegacyHandshake(ctx, cfg)
+		legacyHS = &hs
+		writeLegacyHandshake(&b, "probe", hs)
+		if saved != nil && saved.LastLegacyHandshake != nil && len(saved.LastLegacyHandshake.Frames) > 0 {
+			writeLegacyHandshake(&b, "last pair", *saved.LastLegacyHandshake)
+		}
+	}
+
+	line("")
+	line("UPnP DESCRIPTION")
+	if upnp.URL != "" || upnp.FriendlyName != "" || upnp.ModelName != "" || upnp.ModelNumber != "" || upnp.Manufacturer != "" {
+		if upnp.URL != "" {
+			line("  url          %s", upnp.URL)
+		}
+		line("  friendlyName %s", orDash(upnp.FriendlyName))
+		line("  modelName    %s", orDash(upnp.ModelName))
+		line("  modelNumber  %s", orDash(upnp.ModelNumber))
+		line("  manufacturer %s", orDash(upnp.Manufacturer))
+	} else {
+		line("  no UPnP description XML found on ports 7676/52235/8080/80")
+	}
+
+	line("")
+	line("DIAL (YOUTUBE)")
+	if dial.DescriptionURL != "" {
+		line("  description     %s", dial.DescriptionURL)
+	}
+	line("  Application-URL %s", orDash(dial.ApplicationURL))
+	if dial.YouTubeURL != "" {
+		if dial.YouTubeError != "" {
+			line("  GET %s -> %s", dial.YouTubeURL, dial.YouTubeError)
+		} else if dial.YouTubeState != "" {
+			line("  GET %s -> HTTP %s (state: %s)", dial.YouTubeURL, dial.YouTubeStatus, dial.YouTubeState)
+		} else {
+			line("  GET %s -> HTTP %s", dial.YouTubeURL, dial.YouTubeStatus)
+		}
+	}
+
 	if saved != nil && len(saved.LastPair) > 0 {
 		line("")
 		line("LAST PAIRING ATTEMPT")
@@ -198,7 +262,7 @@ func Run(ctx context.Context, ip string, saved *Saved) Report {
 		}
 	}
 
-	hints = append(hints, verdict(ip, open, info, power, wsTraces, saved, enc8080OK, enc8000OK)...)
+	hints = append(hints, verdict(ip, open, info, power, wsTraces, legacyHS, saved, enc8080OK, enc8000OK)...)
 	line("")
 	line("WHAT THIS MEANS")
 	for _, h := range hints {
@@ -217,7 +281,22 @@ func Run(ctx context.Context, ip string, saved *Saved) Report {
 			line("  %s", l)
 		}
 	}
-	return Report{Text: b.String(), Hints: hints}
+	return Report{Text: b.String(), Hints: hints, Legacy: legacyHS, UPnP: &upnp, DIAL: &dial}
+}
+
+func writeLegacyHandshake(b *strings.Builder, label string, hs tv.LegacyHandshake) {
+	fmt.Fprintf(b, "  %s tcp:%d -> %s\n", label, hs.Port, strings.ToUpper(orDash(hs.Outcome)))
+	if hs.Error != "" && hs.Outcome != "denied" && hs.Outcome != "timeout" {
+		fmt.Fprintf(b, "    error: %s\n", hs.Error)
+	}
+	for i, f := range hs.Frames {
+		fmt.Fprintf(b, "    frame %d [%s]: %s\n", i+1, f.App, f.Meaning)
+		fmt.Fprintf(b, "      payload: %s\n", f.PayloadHex)
+		fmt.Fprintf(b, "      raw:     %s\n", f.RawHex)
+	}
+	if len(hs.Frames) == 0 {
+		b.WriteString("    frames: (none)\n")
+	}
 }
 
 func writeAttempt(b *strings.Builder, a tv.RemoteAttempt) {
@@ -247,7 +326,7 @@ func writeAttempt(b *strings.Builder, a tv.RemoteAttempt) {
 	}
 }
 
-func verdict(ip string, open map[int]bool, info map[string]any, power string, ws []tv.RemoteAttempt, saved *Saved, enc8080OK, enc8000OK bool) []string {
+func verdict(ip string, open map[int]bool, info map[string]any, power string, ws []tv.RemoteAttempt, legacy *tv.LegacyHandshake, saved *Saved, enc8080OK, enc8000OK bool) []string {
 	var h []string
 	anyOpen := len(open) > 0
 	if !anyOpen {
@@ -258,10 +337,19 @@ func verdict(ip string, open map[int]bool, info map[string]any, power string, ws
 	}
 	if enc8080OK && enc8000OK {
 		h = append(h, "2014-2015 (H/J series) encrypted PIN pairing endpoints (8080 /ws/pairing and 8000 socket.io) responded. Select the TV and enter the 4-digit PIN shown on screen.")
+	} else if info == nil && open[55000] {
+		switch {
+		case legacy != nil && legacy.Outcome == "denied":
+			h = append(h, "Port 55000 denied access: unblock RTV Remote in Menu > Network > AllShare Settings (or Multimedia > Device Connection Manager) and try again.")
+		case legacy != nil && legacy.Outcome == "waiting":
+			h = append(h, "Port 55000 is open (2010-2015 Orsay legacy TV) and waiting for approval: press Allow on the TV screen.")
+		case legacy != nil && legacy.Outcome == "allowed":
+			h = append(h, "Port 55000 is open (2010-2015 Orsay legacy TV) and accepted RTV Remote. Keys use port 55000 and YouTube uses DIAL.")
+		default:
+			h = append(h, "Port 55000 is open (2010-2015 Orsay legacy TV). It is controlled over port 55000 and shows an Allow prompt the first time.")
+		}
 	} else if info == nil && open[8080] && (open[8000] || open[7676] || open[9197]) {
 		h = append(h, "Looks like a 2014-2015 (H/J series) TV: try PIN pairing (ports 8080/8000), or tap Try legacy mode (port 55000) if PIN pairing fails.")
-	} else if info == nil && open[55000] {
-		h = append(h, "Only the old port 55000 is open: a 2010-2015 legacy TV. It is controlled over that port and shows a short Allow prompt the first time.")
 	}
 	if info != nil {
 		dev, _ := info["device"].(map[string]any)
