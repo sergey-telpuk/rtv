@@ -14,8 +14,30 @@
   const STORAGE_API = 'rtv.apiBase';
   const STORAGE_DEMO = 'rtv.demoState';
 
+  const STORAGE_LINK = 'rtv.linkKey';
+
   const tg = window.Telegram && window.Telegram.WebApp;
   const initData = (tg && tg.initData) || '';
+
+  // Personal web remote link from the bot's /web command: http://<phone-ip>:8080/#k=<token>.
+  let linkKey = '';
+  const linkMatch = /(?:^#|&)k=([^&]+)/.exec(location.hash);
+  if (linkMatch) {
+    linkKey = decodeURIComponent(linkMatch[1]);
+    try { localStorage.setItem(STORAGE_LINK, linkKey); } catch (_) { /* storage may be unavailable */ }
+    history.replaceState(null, '', location.pathname + location.search);
+  } else {
+    try { linkKey = localStorage.getItem(STORAGE_LINK) || ''; } catch (_) { /* storage may be unavailable */ }
+  }
+  // A new link opened in an already loaded tab only changes the hash.
+  window.addEventListener('hashchange', () => { if (/(?:^#|&)k=/.test(location.hash)) location.reload(); });
+
+  function authHeaders(extra) {
+    const h = Object.assign({}, extra);
+    if (initData) h.Authorization = `tma ${initData}`;
+    else if (linkKey) h.Authorization = `Link ${linkKey}`;
+    return h;
+  }
 
   const $ = (id) => document.getElementById(id);
   const el = {
@@ -129,11 +151,7 @@
 
     url(path) { return this.base ? `${this.base}/${path}` : path; }
 
-    headers(extra) {
-      const h = Object.assign({}, extra);
-      if (initData) h.Authorization = `tma ${initData}`;
-      return h;
-    }
+    headers(extra) { return authHeaders(extra); }
 
     async request(path, opts = {}, expectState = true) {
       let res;
@@ -358,7 +376,7 @@
         setRemoteEnabled(false);
         if (err.status === 401 || err.status === 403) {
           setMode('error', err.status === 403 ? 'Access denied' : 'Not authorized');
-          showMessage(err.status === 403 ? 'Access denied' : 'Telegram sign-in required', err.message);
+          showMessage(err.status === 403 ? 'Access denied' : 'Sign-in required', err.message);
           return;
         }
         setMode('error', 'API unavailable');
@@ -376,7 +394,7 @@
       const res = await fetch('api/state', {
         cache: 'no-store',
         signal: ctrl.signal,
-        headers: initData ? { Authorization: `tma ${initData}` } : {},
+        headers: authHeaders(),
       });
       if (!(res.headers.get('content-type') || '').includes('application/json')) return false;
       const body = await res.json();

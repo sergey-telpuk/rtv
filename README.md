@@ -4,21 +4,68 @@ A Go Telegram bot for controlling a Samsung Smart TV from Telegram using an inte
 
 **Live demo (built-in mock TV, no backend required):** https://sergey-telpuk.github.io/rtv/
 
+**Android phone at home (Termux):** `pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/sergey-telpuk/rtv/main/scripts/termux-install.sh | bash` — see the [Russian setup guide](#установка-на-android-телефон-termux--инструкция-на-русском).
+
 ## Features
 
-- **Web UI / Telegram Mini App**: a drawn TV preview (power, channel, volume bar, mute, input source, on-screen key toasts) above a realistic remote (power, volume, mute, channels, D-pad + OK, back, home, menu, source, number pad, YouTube, video search). Opens from the bot's **📱 Open Remote App** button, works in a normal browser, and is published to GitHub Pages with a built-in demo TV.
+- **Web remote**: a drawn TV preview (power, channel, volume bar, mute, input source, on-screen key toasts) above a realistic remote (power, volume, mute, channels, D-pad + OK, back, home, menu, source, number pad, YouTube, video search). Served by the bot itself on the home network — `/web` replies with a personal link. Optionally a Telegram Mini App (needs HTTPS), and published to GitHub Pages with a built-in demo TV.
+- **Runs on an Android phone** in Termux: static release binaries, a one-line installer, wake lock and autostart via Termux:Boot.
 - **Inline remote control keyboard**: Power, Source, Mute, Volume `+/-`, Channel `+/-`, directional arrows, `OK`, `Back`, `Home`, `Menu`, `YouTube`.
 - **YouTube**: open the YouTube app on the TV, or search videos (`/yt <query>` in the bot, 🔍 **Search** in the web remote) and play the chosen one on the TV. Search works without an API key; set `YOUTUBE_API_KEY` to use the official YouTube Data API instead.
 - **Bot commands**:
   - `/start` — welcome message and open remote;
   - `/remote` — open the inline remote control;
   - `/yt <query>` — search YouTube and play a result on the TV;
+  - `/web` — personal link to the web remote (same Wi-Fi as the TV);
   - `/help` — show usage and pairing instructions.
 - **Access control**: restricted to Telegram user IDs listed in `ALLOWED_USER_IDS`.
 - **Pluggable `tv.Controller` interface**:
   - `samsung` *(primary, default)* — Samsung Smart TV network driver using the Tizen WebSocket API (`wss://<ip>:8002` with automatic token pairing, or `ws://<ip>:8001`);
   - `samsung_legacy` — TCP remote protocol on port `55000` for older pre-Tizen Samsung Smart TVs (C/D/E/F series);
   - `mock` — in-memory TV emulator for local development and unit tests without hardware.
+
+---
+
+## Установка на Android-телефон (Termux) — инструкция на русском
+
+Бот работает на Android-телефоне дома, в той же Wi-Fi-сети, что и телевизор. Телевизором он управляет напрямую по локальной сети (Tizen WebSocket), с Telegram общается через long polling. Серверы, облака, белый IP и аккаунты (кроме Telegram) не нужны.
+
+**Что понадобится**
+
+- Android-телефон (Android 7+, процессор arm64 — это почти все телефоны с 2016 года; для 32-битных есть сборка armv7), постоянно на зарядке и в домашнем Wi-Fi.
+- Samsung Smart TV в той же сети: Tizen (2016+) или старые модели 2014–2015 (драйвер `samsung_legacy`, определяется автоматически).
+- [Termux](https://f-droid.org/packages/com.termux/) и [Termux:Boot](https://f-droid.org/packages/com.termux.boot/) из **F-Droid** (версия Termux из Google Play устарела и не подходит).
+
+**Шаги**
+
+1. **Бот.** В Telegram откройте [@BotFather](https://t.me/BotFather) → `/newbot` → скопируйте токен вида `123456789:ABC...`.
+2. **Ваш ID.** Напишите [@userinfobot](https://t.me/userinfobot) и запомните число `Id`.
+3. **IP телевизора.** На ТВ: Настройки → Общие → Сеть → Состояние сети → Настройки IP. Лучше закрепить этот IP за телевизором в роутере (резервирование DHCP), иначе после перезагрузки роутера он может смениться.
+4. **Termux.** Установите Termux и Termux:Boot из F-Droid. Откройте Termux:Boot один раз: так Android разрешит ему автозапуск.
+5. **Установка.** В Termux вставьте одну строку:
+
+   ```bash
+   pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/sergey-telpuk/rtv/main/scripts/termux-install.sh | bash
+   ```
+
+   Скрипт спросит токен бота, ваш ID и IP телевизора, проверит, что ТВ отвечает, скачает бинарник из [последнего релиза](https://github.com/sergey-telpuk/rtv/releases/latest), запустит бота, включит `termux-wake-lock` и автозапуск через Termux:Boot.
+6. **Батарея.** Настройки Android → Приложения → Termux → Батарея → «Без ограничений». На Xiaomi, Huawei и Honor дополнительно включите для Termux «Автозапуск». Иначе Android может остановить бота.
+7. **Сопряжение с ТВ.** Отправьте боту `/start` и нажмите любую кнопку. На экране телевизора появится запрос `RTV Telegram Bot`: выберите **«Разрешить»** пультом. Это нужно один раз, токен сохранится в `~/rtv/.tv_token`.
+8. **Веб-пульт.** Отправьте боту `/web` и откройте ссылку на телефоне или компьютере, подключённом к той же Wi-Fi. В веб-пульте есть нарисованный ТВ, цифры, поиск YouTube и запуск видео. Ссылка личная и действует 30 дней; новую можно получить командой `/web`.
+
+**YouTube**: кнопка ▶️ YouTube открывает приложение на ТВ. `/yt запрос` присылает результаты кнопками, нажатие на кнопку запускает видео на ТВ. В веб-пульте то же через кнопку «Search». API-ключ не нужен.
+
+**Команды в Termux**: `rtv-logs` (лог), `rtv-restart`, `rtv-stop`, `rtv-start`. Настройки лежат в `~/rtv/rtv.env`: отредактируйте файл (`pkg install nano`, затем `nano ~/rtv/rtv.env`) и выполните `rtv-restart`. Для обновления повторите команду установки, настройки сохранятся. Чтобы ввести их заново: `RTV_RECONFIGURE=1` перед `bash`.
+
+**Ограничения**
+
+- Веб-пульт открывается только из домашней Wi-Fi: адрес вида `http://192.168.1.23:8080` недоступен из интернета. Вне дома работает пульт из кнопок в чате с ботом, включая YouTube и `/yt`.
+- Встроенное в Telegram Mini App окно (кнопка «Open Remote App») требует `https://`. Телефон в домашней сети такой адрес без внешнего сервера или туннеля не получит, поэтому веб-пульт открывается обычной ссылкой в браузере. Страница на GitHub Pages — только демо: из `https`-страницы браузер не пускает запросы на `http`-адрес в домашней сети.
+- Реальный телевизор не сообщает громкость и канал, поэтому нарисованный ТВ в веб-пульте показывает только уведомления о нажатиях. Полное состояние отображается в демо и в режиме `TV_DRIVER=mock`.
+- Полностью выключенный ТВ не слушает сеть. Кнопка Power включит его, только если указан `TV_MAC` (Wake-on-LAN) и телевизор это поддерживает.
+- Видео запускается через deep link `v=<id>`. Если модель ТВ его не поддерживает, YouTube откроется на главной странице.
+- Поиск без ключа использует внутренний веб-API YouTube. Если он перестанет работать, укажите `YOUTUBE_API_KEY` (YouTube Data API v3) в `~/rtv/rtv.env`.
+- Если IP телефона сменится, `/web` пришлёт ссылку с новым адресом (адрес определяется при каждом запросе). Надёжнее закрепить IP телефона в роутере.
 
 ---
 
@@ -72,10 +119,12 @@ Make sure the TV and the host running the bot are on the same local network.
 | `TV_TOKEN_FILE` | No | `.tv_token` | File path used to persist the pairing token |
 | `TV_MAC` | No | — | TV MAC address for Wake-on-LAN when pressing Power while TV is off |
 | `WEB_PORT` | No | `8080` | Port of the built-in HTTP server (web UI + JSON API) |
-| `WEBAPP_URL` | No | `https://sergey-telpuk.github.io/rtv/` | Public `https://` URL opened by the bot's **Open Remote App** button. Set `off` to hide the button |
+| `WEB_URL` | No | `http://<LAN IP>:WEB_PORT` | Base URL that `/web` links to. Detected from the host's LAN address (the interface that routes to the TV) when empty; `off` disables `/web` |
+| `WEBAPP_URL` | No | — (off) | Public `https://` URL opened by an **Open Remote App** Mini App button, e.g. `https://sergey-telpuk.github.io/rtv/` with `PUBLIC_API_URL`. Hidden when unset |
 | `PUBLIC_API_URL` | No | — | Public `https://` URL of this app's HTTP server. When set, the button opens `WEBAPP_URL?api=<PUBLIC_API_URL>` so the Mini App controls the real TV instead of the demo |
 | `WEB_CORS_ORIGINS` | No | `https://sergey-telpuk.github.io` | Comma-separated browser origins allowed to call the API (`*` for any) |
 | `YOUTUBE_API_KEY` | No | — | YouTube Data API v3 key for video search. Without it, search uses YouTube's public web client API (no key, no quota) |
+| `TELEGRAM_API_URL` | No | `https://api.telegram.org` | Telegram Bot API base URL (e.g. a self-hosted Bot API server) |
 | `WEB_DEV_MODE` | No | `false` | Allow API calls without Telegram `initData` (plain browser access). **Anyone who can reach the port can control the TV** — use only on a trusted network |
 
 See [`.env.example`](.env.example) for a template.
@@ -86,7 +135,7 @@ See [`.env.example`](.env.example) for a template.
 
 The UI lives in [`web/`](web/) (plain HTML/CSS/JS, no build step). The same files are:
 
-- **embedded into the Go binary** (`go:embed`) and served at `http://<host>:WEB_PORT/`;
+- **embedded into the Go binary** (`go:embed`) and served at `http://<host>:WEB_PORT/` — the main way to use it: send `/web` to the bot and open the personal link on the home Wi-Fi;
 - **published to GitHub Pages** at https://sergey-telpuk.github.io/rtv/ by [`.github/workflows/pages.yml`](.github/workflows/pages.yml) on every push to `main` that touches `web/`.
 
 How the UI picks its backend:
@@ -102,11 +151,16 @@ How the UI picks its backend:
 | `GET` | `/api/state` | Current state: `{"driver":"mock","live":true,"seq":3,"state":{"power":true,"volume":21,"muted":false,"channel":5,"source":"TV"}}`. `live` is `false` (and `state` is `null`) for real TV drivers, which cannot report state |
 | `POST` | `/api/key` | Send a key: body `{"key":"KEY_VOLUP"}`. Supported keys: `KEY_POWER`, `KEY_VOLUP`, `KEY_VOLDOWN`, `KEY_MUTE`, `KEY_CHUP`, `KEY_CHDOWN`, `KEY_SOURCE`, `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_ENTER`, `KEY_RETURN`, `KEY_HOME`, `KEY_MENU`, `KEY_0`…`KEY_9` |
 | `POST` | `/api/app` | Launch an app: `{"app":"youtube"}`, or play a video: `{"app":"youtube","videoId":"dQw4w9WgXcQ","title":"…"}` (`501` for drivers that cannot launch apps) |
-| `GET` | `/api/youtube/search?q=…` | Search YouTube: `{"results":[{"id","title","channel","duration","thumbnail"}]}` |
+| `GET` | `/api/yt/search?q=…` (alias `/api/youtube/search`) | Search YouTube: `{"results":[{"id","title","channel","duration","thumbnail"}]}` |
 | `GET` | `/api/events` | Server-sent events stream (`event: state`) pushed after every key press — including presses from the bot's inline keyboard |
 | `GET` | `/healthz` | Liveness probe |
 
-**Authentication.** API requests must carry the Telegram Mini App `initData` in `Authorization: tma <initData>` (or `X-Telegram-Init-Data`). The server verifies the HMAC-SHA256 signature with `TELEGRAM_TOKEN` [as documented by Telegram](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app), rejects data older than 24 hours, and only accepts users from `ALLOWED_USER_IDS`. With `WEB_DEV_MODE=true`, requests without `initData` are allowed (requests that do carry `initData` are still verified).
+**Authentication.** API requests carry one of:
+
+- a **web remote link token** from `/web`: `Authorization: Link <token>`. The link is `http://<host>:WEB_PORT/#k=<userID>.<expires>.<HMAC-SHA256>` signed with a key derived from `TELEGRAM_TOKEN`, valid for 30 days. The token stays in the URL fragment (never sent in HTTP requests or link previews); the UI moves it to `localStorage`;
+- Telegram Mini App `initData`: `Authorization: tma <initData>` (or `X-Telegram-Init-Data`), verified [as documented by Telegram](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app) and rejected after 24 hours.
+
+Either way the user must be in `ALLOWED_USER_IDS`. With `WEB_DEV_MODE=true`, requests without credentials are allowed (credentials that are sent are still verified).
 
 ### YouTube
 
@@ -116,12 +170,12 @@ How the UI picks its backend:
 - **Search backend**: without `YOUTUBE_API_KEY`, the server queries YouTube's public web client ("innertube") search endpoint, which needs no key. That endpoint is unofficial and may change; set `YOUTUBE_API_KEY` for the official Data API v3 (100 quota units per search).
 - Search runs on the Go server, so on the standalone GitHub Pages demo it is available only after connecting to an `rtv` server (Settings → API base URL). The demo TV can still open the YouTube app.
 
-### Opening the Mini App from the bot
+### Telegram Mini App (optional, needs HTTPS)
 
-By default `/start` and `/remote` show an **📱 Open Remote App** button pointing at the GitHub Pages UI, which runs the demo TV. To control your TV from the Mini App:
+Telegram only opens `https://` Mini Apps, and an `https` page cannot call a plain-`http` server on the home network, so the Mini App button is off by default and `/web` links to the UI served over the LAN instead. To get the in-Telegram Mini App:
 
 1. Expose the Go app's HTTP server over HTTPS (a reverse proxy with a certificate, or a tunnel such as `cloudflared tunnel --url http://localhost:8080`).
-2. Set `PUBLIC_API_URL=https://<your-public-host>`. The button then opens `https://sergey-telpuk.github.io/rtv/?api=https://<your-public-host>`.
+2. Set `WEBAPP_URL=https://sergey-telpuk.github.io/rtv/` and `PUBLIC_API_URL=https://<your-public-host>`. The button then opens `https://sergey-telpuk.github.io/rtv/?api=https://<your-public-host>`.
 3. Keep the Pages origin in `WEB_CORS_ORIGINS` (default). If you host the UI elsewhere, set `WEBAPP_URL` to that `https://` URL and add its origin to `WEB_CORS_ORIGINS`.
 
 Alternatively, point `WEBAPP_URL` straight at the Go app (`WEBAPP_URL=https://<your-public-host>/`) — the UI is then served same-origin and no CORS or `PUBLIC_API_URL` is needed.
@@ -159,7 +213,11 @@ TV_DRIVER="mock" \
 go run ./cmd/rtv
 ```
 
-Then send `/start` to the bot and tap **📱 Open Remote App**, or open http://localhost:8080 in a browser. For browser access without Telegram, add `WEB_DEV_MODE=true`.
+Then send `/start` to the bot, and `/web` for the web remote link. For browser access without a link, add `WEB_DEV_MODE=true`.
+
+### On an Android phone (Termux)
+
+Each [release](https://github.com/sergey-telpuk/rtv/releases) ships static binaries built by [`.github/workflows/release.yml`](.github/workflows/release.yml) when a `v*` tag is pushed: `rtv-termux-arm64`, `rtv-termux-armv7`, `rtv-linux-amd64`. They are plain static Linux executables, which run on Android without root; on Android the app reads DNS servers and CA certificates from Termux (`$PREFIX/etc`) or the system. [`scripts/termux-install.sh`](scripts/termux-install.sh) installs one, writes `~/rtv/rtv.env`, keeps the bot running with `termux-wake-lock` and a restart loop, and registers a Termux:Boot autostart script. See the [Russian setup guide](#установка-на-android-телефон-termux--инструкция-на-русском).
 
 ### With Docker
 

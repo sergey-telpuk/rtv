@@ -14,13 +14,17 @@ const (
 	DriverSamsungLegacy = "samsung_legacy"
 	DriverMock          = "mock"
 
-	DefaultWebAppURL  = "https://sergey-telpuk.github.io/rtv/"
+	// DemoWebAppURL is the GitHub Pages copy of the UI. It runs a built-in demo TV and cannot reach a
+	// server on the home network (an https page may not call a plain-http LAN address), so it is not a default.
+	DemoWebAppURL     = "https://sergey-telpuk.github.io/rtv/"
 	DefaultCORSOrigin = "https://sergey-telpuk.github.io"
 )
 
 // Config holds application configuration loaded from environment variables.
 type Config struct {
-	TelegramToken  string
+	TelegramToken string
+	// TelegramAPIURL overrides https://api.telegram.org (e.g. a local Bot API server).
+	TelegramAPIURL string
 	TVDriver       string
 	TVIP           string
 	TVPort         int
@@ -32,6 +36,10 @@ type Config struct {
 	AllowedUserIDs map[int64]struct{}
 	WebPort        int
 	WebAppURL      string
+	// WebURL is the base URL of the built-in web remote that /web links to; empty means
+	// "detect the phone's LAN address". WebLinkEnabled is false when WEB_URL=off.
+	WebURL         string
+	WebLinkEnabled bool
 	PublicAPIURL   string
 	WebCORSOrigins []string
 	WebDevMode     bool
@@ -121,9 +129,7 @@ func Load(getenv func(string) string) (*Config, error) {
 
 	webAppURL := strings.TrimSpace(getenv("WEBAPP_URL"))
 	switch strings.ToLower(webAppURL) {
-	case "":
-		webAppURL = DefaultWebAppURL
-	case "off", "none", "false", "disabled":
+	case "", "off", "none", "false", "disabled":
 		webAppURL = ""
 	default:
 		if !isHTTPSURL(webAppURL) {
@@ -134,6 +140,18 @@ func Load(getenv func(string) string) (*Config, error) {
 	publicAPIURL := strings.TrimRight(strings.TrimSpace(getenv("PUBLIC_API_URL")), "/")
 	if publicAPIURL != "" && !isHTTPSURL(publicAPIURL) {
 		return nil, fmt.Errorf("invalid PUBLIC_API_URL %q: must be an absolute https:// URL reachable from the Mini App", publicAPIURL)
+	}
+
+	webURL := strings.TrimRight(strings.TrimSpace(getenv("WEB_URL")), "/")
+	webLinkEnabled := true
+	switch strings.ToLower(webURL) {
+	case "off", "none", "false", "disabled":
+		webURL, webLinkEnabled = "", false
+	case "":
+	default:
+		if u, err := url.Parse(webURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("invalid WEB_URL %q: must be an absolute http(s):// URL such as http://192.168.1.50:8080", webURL)
+		}
 	}
 
 	corsOrigins := []string{DefaultCORSOrigin}
@@ -155,8 +173,16 @@ func Load(getenv func(string) string) (*Config, error) {
 		webDevMode = parsed
 	}
 
+	telegramAPIURL := strings.TrimRight(strings.TrimSpace(getenv("TELEGRAM_API_URL")), "/")
+	if telegramAPIURL != "" {
+		if u, err := url.Parse(telegramAPIURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("invalid TELEGRAM_API_URL %q", telegramAPIURL)
+		}
+	}
+
 	return &Config{
 		TelegramToken:  token,
+		TelegramAPIURL: telegramAPIURL,
 		TVDriver:       driver,
 		TVIP:           tvIP,
 		TVPort:         port,
@@ -168,6 +194,8 @@ func Load(getenv func(string) string) (*Config, error) {
 		AllowedUserIDs: allowedUsers,
 		WebPort:        webPort,
 		WebAppURL:      webAppURL,
+		WebURL:         webURL,
+		WebLinkEnabled: webLinkEnabled,
 		PublicAPIURL:   publicAPIURL,
 		WebCORSOrigins: corsOrigins,
 		WebDevMode:     webDevMode,

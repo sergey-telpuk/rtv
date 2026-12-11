@@ -32,6 +32,7 @@ type Bot struct {
 	allowedUsers map[int64]struct{}
 	logger       *slog.Logger
 	webAppURL    string
+	webLink      func(userID int64) (string, error)
 	youtube      youtube.Searcher
 
 	titlesMu sync.Mutex
@@ -58,6 +59,12 @@ func New(api telegram.API, controller tv.Controller, allowedUsers map[int64]stru
 // WithYouTube enables the /yt search command.
 func (b *Bot) WithYouTube(s youtube.Searcher) *Bot {
 	b.youtube = s
+	return b
+}
+
+// WithWebLink enables /web, which replies with a personal link to the built-in web remote.
+func (b *Bot) WithWebLink(link func(userID int64) (string, error)) *Bot {
+	b.webLink = link
 	return b
 }
 
@@ -147,6 +154,9 @@ func (b *Bot) handleMessage(ctx context.Context, msg *telegram.Message) {
 	switch cmd {
 	case "/start":
 		text := fmt.Sprintf("Hello! This is a Samsung Smart TV remote control (%s).\nChoose an action below:", b.tv.Name())
+		if b.webLink != nil {
+			text += "\n\nFull remote with a number pad and YouTube search: /web (phone on the home Wi-Fi)."
+		}
 		if err := b.api.SendMessage(ctx, msg.Chat.ID, text, b.keyboard()); err != nil {
 			b.logger.Error("failed to send /start response", "error", err)
 		}
@@ -156,6 +166,8 @@ func (b *Bot) handleMessage(ctx context.Context, msg *telegram.Message) {
 		}
 	case "/yt":
 		b.handleYouTubeSearch(ctx, msg.Chat.ID, commandArgs(msg.Text))
+	case "/web":
+		b.handleWebLink(ctx, msg.Chat.ID, msg.From.ID)
 	case "/help":
 		if err := b.api.SendMessage(ctx, msg.Chat.ID, helpText(), nil); err != nil {
 			b.logger.Error("failed to send /help response", "error", err)
@@ -266,6 +278,28 @@ func (b *Bot) handleYouTubeSearch(ctx context.Context, chatID int64, query strin
 	reply(strings.Join(lines, "\n"), &telegram.InlineKeyboardMarkup{InlineKeyboard: rows})
 }
 
+func (b *Bot) handleWebLink(ctx context.Context, chatID, userID int64) {
+	text := "The web remote is disabled on this server (WEB_URL=off)."
+	if b.webLink != nil {
+		link, err := b.webLink(userID)
+		if err != nil {
+			b.logger.Error("failed to build web remote link", "error", err)
+			text = "Cannot determine the web remote address. Set WEB_URL (e.g. http://192.168.1.50:8080) in the bot config."
+		} else {
+			text = strings.Join([]string{
+				"🌐 Web remote (TV preview, number pad, YouTube search):",
+				link,
+				"",
+				"Open it on a phone or computer connected to the same Wi-Fi as the TV. " +
+					"The link is personal — don't share it. It stays valid for 30 days; send /web again for a new one.",
+			}, "\n")
+		}
+	}
+	if err := b.api.SendMessage(ctx, chatID, text, nil); err != nil {
+		b.logger.Error("failed to send /web response", "error", err)
+	}
+}
+
 func (b *Bot) handleAppCallback(ctx context.Context, cb *telegram.CallbackQuery, slug, videoID string) {
 	app, ok := tv.AppBySlug(slug)
 	if !ok || (videoID != "" && !tv.ValidYouTubeID(videoID)) {
@@ -354,6 +388,7 @@ func helpText() string {
 		"/start — welcome message and open remote",
 		"/remote — open the inline remote control",
 		"/yt <query> — search YouTube and play a video on the TV",
+		"/web — link to the full web remote (same Wi-Fi as the TV)",
 		"/help — show this help message",
 		"",
 		"Available remote buttons:",
@@ -362,7 +397,7 @@ func helpText() string {
 		"• Arrows, OK, Back, Home, Menu",
 		"• YouTube — open the YouTube app",
 		"",
-		"If the web UI is enabled, tap \"Open Remote App\" for the full remote with a number pad and live TV preview.",
+		"Send /web for the full remote with a number pad, YouTube search and a live TV preview.",
 		"",
 		"On first connection, approve the \"Allow\" prompt on your TV screen — the pairing token is saved automatically.",
 	}, "\n")

@@ -153,40 +153,62 @@ func (s *Server) Run(ctx context.Context) error {
 
 type ctxKey struct{}
 
+// requireAuth accepts Telegram Mini App initData ("Authorization: tma …") or a web remote link
+// token from the bot's /web command ("Authorization: Link …").
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		initData := initDataFromRequest(r)
-		if initData == "" {
-			if s.cfg.DevMode {
-				next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, int64(0))))
+		initData, linkToken := credentialsFromRequest(r)
+		var userID int64
+		switch {
+		case initData != "":
+			user, err := ValidateInitData(initData, s.cfg.BotToken, s.cfg.InitDataMaxAge, s.now())
+			if err != nil {
+				s.logger.Warn("rejected web app request", "error", err, "remote", r.RemoteAddr)
+				writeError(w, http.StatusUnauthorized, "Invalid Telegram session. Please reopen the app from the bot.")
 				return
 			}
-			writeError(w, http.StatusUnauthorized, "Open this page from the Telegram bot, or enable WEB_DEV_MODE for browser access.")
+			userID = user.ID
+		case linkToken != "":
+			id, err := ValidateLinkToken(s.cfg.BotToken, linkToken, s.now())
+			if err != nil {
+				s.logger.Warn("rejected web remote link", "error", err, "remote", r.RemoteAddr)
+				msg := "This web remote link is invalid. Send /web to the bot for a new one."
+				if errors.Is(err, errLinkExpired) {
+					msg = "This web remote link has expired. Send /web to the bot for a new one."
+				}
+				writeError(w, http.StatusUnauthorized, msg)
+				return
+			}
+			userID = id
+		case s.cfg.DevMode:
+			next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, int64(0))))
+			return
+		default:
+			writeError(w, http.StatusUnauthorized, "Send /web to the Telegram bot and open the personal link it replies with.")
 			return
 		}
 
-		user, err := ValidateInitData(initData, s.cfg.BotToken, s.cfg.InitDataMaxAge, s.now())
-		if err != nil {
-			s.logger.Warn("rejected web app request", "error", err, "remote", r.RemoteAddr)
-			writeError(w, http.StatusUnauthorized, "Invalid Telegram session. Please reopen the app from the bot.")
+		if _, ok := s.cfg.AllowedUsers[userID]; !ok {
+			s.logger.Warn("unauthorized web app user", "user_id", userID)
+			writeError(w, http.StatusForbidden, fmt.Sprintf("Access denied. Your Telegram ID: %d", userID))
 			return
 		}
-		if _, ok := s.cfg.AllowedUsers[user.ID]; !ok {
-			s.logger.Warn("unauthorized web app user", "user_id", user.ID, "username", user.Username)
-			writeError(w, http.StatusForbidden, fmt.Sprintf("Access denied. Your Telegram ID: %d", user.ID))
-			return
-		}
-		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, user.ID)))
+		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, userID)))
 	}
 }
 
-func initDataFromRequest(r *http.Request) string {
+func credentialsFromRequest(r *http.Request) (initData, linkToken string) {
 	if auth := r.Header.Get("Authorization"); auth != "" {
-		if scheme, value, ok := strings.Cut(auth, " "); ok && strings.EqualFold(scheme, "tma") {
-			return strings.TrimSpace(value)
+		if scheme, value, ok := strings.Cut(auth, " "); ok {
+			switch {
+			case strings.EqualFold(scheme, "tma"):
+				return strings.TrimSpace(value), ""
+			case strings.EqualFold(scheme, "link"):
+				return "", strings.TrimSpace(value)
+			}
 		}
 	}
-	return strings.TrimSpace(r.Header.Get("X-Telegram-Init-Data"))
+	return strings.TrimSpace(r.Header.Get("X-Telegram-Init-Data")), ""
 }
 
 type tvState struct {

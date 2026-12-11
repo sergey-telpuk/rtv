@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/sergey-telpuk/rtv/internal/bot"
 	"github.com/sergey-telpuk/rtv/internal/config"
+	"github.com/sergey-telpuk/rtv/internal/lan"
 	"github.com/sergey-telpuk/rtv/internal/telegram"
 	"github.com/sergey-telpuk/rtv/internal/tv"
 	"github.com/sergey-telpuk/rtv/internal/webapi"
@@ -21,6 +24,8 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
+
+	configureHostCompat(logger)
 
 	cfg, err := config.LoadFromEnv()
 	if err != nil {
@@ -53,9 +58,24 @@ func main() {
 	}
 
 	tgClient := telegram.NewClient(cfg.TelegramToken)
+	if cfg.TelegramAPIURL != "" {
+		tgClient = tgClient.WithBaseURL(cfg.TelegramAPIURL)
+	}
 	tgBot := bot.New(tgClient, controller, cfg.AllowedUserIDs, logger).
 		WithWebAppURL(cfg.WebAppLaunchURL()).
 		WithYouTube(ytClient)
+	if cfg.WebLinkEnabled {
+		tgBot = tgBot.WithWebLink(func(userID int64) (string, error) {
+			base, err := webRemoteBaseURL(cfg)
+			if err != nil {
+				return "", err
+			}
+			return base + "/#k=" + webapi.NewLinkToken(cfg.TelegramToken, userID, time.Now().Add(webapi.LinkTokenTTL)), nil
+		})
+		if base, err := webRemoteBaseURL(cfg); err == nil {
+			logger.Info("web remote available on the home network", "url", base+"/", "hint", "send /web to the bot for a personal link")
+		}
+	}
 
 	webServer := webapi.New(webapi.Config{
 		Addr:         fmt.Sprintf(":%d", cfg.WebPort),
@@ -87,6 +107,23 @@ func main() {
 		os.Exit(exitCode)
 	}
 	logger.Info("rtv stopped gracefully")
+}
+
+// webRemoteBaseURL is WEB_URL, or http://<this device's LAN IP>:<WEB_PORT>. The address is looked up
+// for every link because phones get new DHCP leases.
+func webRemoteBaseURL(cfg *config.Config) (string, error) {
+	if cfg.WebURL != "" {
+		return cfg.WebURL, nil
+	}
+	target := ""
+	if cfg.TVIP != "" {
+		target = net.JoinHostPort(cfg.TVIP, "8001")
+	}
+	ip, err := lan.Address(target)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("http://%s:%d", ip, cfg.WebPort), nil
 }
 
 func newController(cfg *config.Config) (tv.Controller, error) {

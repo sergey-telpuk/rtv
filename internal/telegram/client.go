@@ -170,14 +170,19 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSec int) (
 }
 
 func (c *Client) SendMessage(ctx context.Context, chatID int64, text string, markup *InlineKeyboardMarkup) error {
+	type linkPreviewOptions struct {
+		IsDisabled bool `json:"is_disabled"`
+	}
 	req := struct {
-		ChatID      int64                 `json:"chat_id"`
-		Text        string                `json:"text"`
-		ReplyMarkup *InlineKeyboardMarkup `json:"reply_markup,omitempty"`
+		ChatID             int64                 `json:"chat_id"`
+		Text               string                `json:"text"`
+		ReplyMarkup        *InlineKeyboardMarkup `json:"reply_markup,omitempty"`
+		LinkPreviewOptions linkPreviewOptions    `json:"link_preview_options"`
 	}{
-		ChatID:      chatID,
-		Text:        text,
-		ReplyMarkup: markup,
+		ChatID:             chatID,
+		Text:               text,
+		ReplyMarkup:        markup,
+		LinkPreviewOptions: linkPreviewOptions{IsDisabled: true},
 	}
 	return c.call(ctx, "sendMessage", req, nil)
 }
