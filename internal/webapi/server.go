@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sergey-telpuk/rtv/internal/diagnose"
@@ -26,6 +27,7 @@ const (
 	maxKeyBodyBytes       = 4 << 10
 	maxTitleLength        = 140
 	searchResultLimit     = 12
+	launchDedupWindow     = 1500 * time.Millisecond
 )
 
 // Config configures the web UI server.
@@ -68,6 +70,11 @@ type Server struct {
 	tv     *tv.ObservableController
 	logger *slog.Logger
 	now    func() time.Time
+
+	launchMu   sync.Mutex
+	launchSig  string
+	launchAt   time.Time
+	launchLast tv.KeyEvent
 }
 
 // New creates a web UI server bound to the given controller.
@@ -378,6 +385,16 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	userID, _ := r.Context().Value(ctxKey{}).(int64)
+
+	// A client resend (double tap, WebView retry) must not launch twice: replay the first answer.
+	sig := app.ID + "|" + opts.VideoID
+	s.launchMu.Lock()
+	defer s.launchMu.Unlock()
+	if s.launchSig == sig && s.now().Sub(s.launchAt) < launchDedupWindow {
+		s.logger.Info("web UI ignored duplicate app launch", "app", app.Name, "video_id", opts.VideoID, "user_id", userID)
+		writeJSON(w, http.StatusOK, s.eventSnapshot(s.launchLast))
+		return
+	}
 	ev, err := s.tv.LaunchAppEvent(ctx, app, opts)
 	if err != nil {
 		s.logger.Error("web UI failed to launch app", "app", app.Name, "user_id", userID, "error", err)
@@ -388,6 +405,7 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, fmt.Sprintf("Cannot open %s: %v", app.Name, err))
 		return
 	}
+	s.launchSig, s.launchAt, s.launchLast = sig, s.now(), ev
 	s.logger.Info("web UI launched app", "app", app.Name, "video_id", opts.VideoID, "user_id", userID)
 	writeJSON(w, http.StatusOK, s.eventSnapshot(ev))
 }

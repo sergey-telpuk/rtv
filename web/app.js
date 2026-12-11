@@ -602,8 +602,25 @@
     }
   }
 
+  // One launch per app/video: ignore repeats while one is in flight and for a moment after it.
+  const LAUNCH_GUARD_MS = 1500;
+  let lastLaunch = { sig: '', at: 0, busy: false };
+
   async function launchApp(slug, video, button) {
     if (el.remote.getAttribute('aria-disabled') === 'true') return false;
+    const sig = `${slug}|${video ? video.id : ''}`;
+    const now = Date.now();
+    if (lastLaunch.sig === sig && (lastLaunch.busy || now - lastLaunch.at < LAUNCH_GUARD_MS)) return false;
+    lastLaunch = { sig, at: now, busy: true };
+    try {
+      return await doLaunchApp(slug, video, button);
+    } finally {
+      lastLaunch.busy = false;
+      lastLaunch.at = Date.now();
+    }
+  }
+
+  async function doLaunchApp(slug, video, button) {
     haptic();
     try {
       if (mode === 'demo') {
@@ -639,7 +656,12 @@
     clearInterval(repeatInterval);
   }
 
+  // A tap already acted on pointerdown; some WebViews still deliver a click with detail 0.
+  let lastPointerAt = 0;
+  window.addEventListener('pointerup', () => { lastPointerAt = Date.now(); }, true);
+
   el.remote.addEventListener('pointerdown', (e) => {
+    lastPointerAt = Date.now();
     const appBtn = e.target.closest('[data-app]');
     if (appBtn && e.button <= 0) {
       e.preventDefault();
@@ -672,10 +694,11 @@
 
   // Keyboard activation of a focused button (pointer presses are handled above).
   el.remote.addEventListener('click', (e) => {
+    if (e.detail !== 0 || Date.now() - lastPointerAt < 1000) return;
     const appBtn = e.target.closest('[data-app]');
-    if (appBtn && e.detail === 0) launchApp(appBtn.dataset.app, null, appBtn);
+    if (appBtn) launchApp(appBtn.dataset.app, null, appBtn);
     const btn = e.target.closest('[data-key]');
-    if (btn && e.detail === 0) press(btn.dataset.key, btn);
+    if (btn) press(btn.dataset.key, btn);
   });
 
   el.remote.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -694,10 +717,10 @@
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (k === '/') { e.preventDefault(); openSearch(); return; }
-    if (k === 'y') { e.preventDefault(); launchApp('youtube', null, el.remote.querySelector('[data-app="youtube"]')); return; }
+    if (k === 'y') { e.preventDefault(); if (e.repeat) return; launchApp('youtube', null, el.remote.querySelector('[data-app="youtube"]')); return; }
     const key = /^[0-9]$/.test(k) ? `KEY_${k}` : KEYMAP[k];
     if (!key) return;
-    if (k === 'Enter' && document.activeElement && document.activeElement.matches('[data-key]')) return;
+    if (k === 'Enter' && document.activeElement && document.activeElement.matches('[data-key], [data-app]')) return;
     e.preventDefault();
     const btn = el.remote.querySelector(`[data-key="${key}"]`);
     if (btn) {
@@ -762,6 +785,7 @@
       meta.append(title, channel);
       btn.append(thumb, meta);
       btn.addEventListener('click', async () => {
+        if (btn.classList.contains('pending')) return;
         btn.classList.add('pending');
         const ok = await launchApp('youtube', { id: v.id, title: v.title }, null);
         btn.classList.remove('pending');
