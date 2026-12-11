@@ -9,14 +9,14 @@ tools="$(ls -d "$sdk"/build-tools/* | sort -V | tail -n 1)"
 public_cert="5b2f77f047303777246875dc7f0cec542463f10d301a7529f00e4febcb647569"
 
 report="$("$tools/apksigner" verify --verbose --print-certs --min-sdk-version 23 "$apk")"
-echo "$report" | grep -E "^(Verifies|Verified using|Signer #1 certificate SHA-256)"
+echo "$report" | grep -E "^(Verifies|Verified using|Signer .*certificate SHA-256)"
 for scheme in "v1 scheme" "v2 scheme" "v3 scheme"; do
   echo "$report" | grep -q "Verified using $scheme.*: true" || { echo "::error::APK is not signed with the $scheme"; exit 1; }
 done
 
 if [ -z "${RTV_KEYSTORE:-}" ]; then
-  cert="$(echo "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
-  [ "$cert" = "$public_cert" ] || { echo "::error::APK is not signed with the committed rtv-public.jks ($cert)"; exit 1; }
+  certs="$(echo "$report" | sed -n 's/^Signer .*certificate SHA-256 digest: //p' | sort -u)"
+  [ "$certs" = "$public_cert" ] || { echo "::error::APK is not signed with the committed rtv-public.jks (${certs:-no certificate found})"; exit 1; }
 fi
 
 "$tools/zipalign" -c -P 16 4 "$apk" || { echo "::error::APK is not zipaligned"; exit 1; }
