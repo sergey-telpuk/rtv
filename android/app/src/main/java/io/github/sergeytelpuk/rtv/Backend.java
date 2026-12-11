@@ -51,10 +51,13 @@ final class Backend {
         return instance;
     }
 
+    /** Starts the backend if it is not running; a null listener keeps the current one (headless use). */
     synchronized void start(Listener l) {
-        listener = l;
+        if (l != null) {
+            listener = l;
+        }
         if (process != null && process.isAlive()) {
-            if (url != null) {
+            if (url != null && l != null) {
                 l.onReady(url);
             }
             return;
@@ -76,7 +79,9 @@ final class Backend {
             p = pb.start();
         } catch (IOException e) {
             Log.e(TAG, "cannot start backend", e);
-            l.onFailed("Cannot start the remote engine: " + e.getMessage());
+            if (l != null) {
+                l.onFailed("Cannot start the remote engine: " + e.getMessage());
+            }
             return;
         }
         process = p;
@@ -97,6 +102,7 @@ final class Backend {
                     synchronized (this) {
                         url = u;
                         l = listener;
+                        notifyAll();
                     }
                     Log.i(TAG, "backend ready");
                     if (l != null) {
@@ -128,6 +134,7 @@ final class Backend {
             process = null;
             url = null;
             l = listener;
+            notifyAll();
         }
         Log.w(TAG, "backend exited with code " + code);
         if (l != null) {
@@ -135,8 +142,41 @@ final class Backend {
         }
     }
 
+    synchronized void detach(Listener l) {
+        if (listener == l) {
+            listener = null;
+        }
+    }
+
+    /**
+     * The READY url (with the #k= token) of the running backend, starting it first if needed.
+     * Blocks, so call it off the main thread. Returns null if it did not come up in time.
+     */
+    synchronized String awaitUrl(long timeoutMs) {
+        start(null);
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (url == null && process != null) {
+            long left = deadline - System.currentTimeMillis();
+            if (left <= 0) {
+                break;
+            }
+            try {
+                wait(left);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return url;
+    }
+
+    synchronized boolean isRunning() {
+        return process != null && process.isAlive();
+    }
+
     synchronized void stop() {
         listener = null;
+        notifyAll();
         if (process != null) {
             Process p = process;
             process = null;
