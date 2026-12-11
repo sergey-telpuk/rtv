@@ -225,12 +225,27 @@ final class Timers {
         c.getSystemService(NotificationManager.class).notify(N_WARN, n);
     }
 
-    static void postEnd(Context c, boolean stopped) {
+    /** {@code last} is the Go timer's "last" result (may be null when the backend could not be reached). */
+    static void postEnd(Context c, JSONObject last) {
         ensureChannels(c);
+        String title = "Time is up — playback stopped";
+        String text;
+        if (last == null) {
+            text = "Could not reach the remote engine — check the TV.";
+        } else if (last.optBoolean("expired")) {
+            text = "The app was not running when time ran out, so nothing was sent to the TV.";
+        } else if (!last.optString("error").isEmpty()) {
+            text = "The TV did not accept every key: " + last.optString("error");
+        } else if ("sleep".equals(last.optString("mode"))) {
+            title = "Sleep timer — TV turned off";
+            text = "The TV was told to turn off.";
+        } else {
+            text = "The TV was told to stop and leave YouTube.";
+        }
         Notification n = builder(c, CH_END)
-                .setContentTitle("Time is up — playback stopped")
-                .setContentText(stopped ? "The TV was told to stop and leave YouTube."
-                        : "Could not reach the remote engine — check the TV.")
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setCategory(Notification.CATEGORY_ALARM)
                 .build();
         NotificationManager nm = c.getSystemService(NotificationManager.class);
@@ -307,15 +322,17 @@ final class Timers {
         }
     }
 
-    /** Tells the Go timer to process anything that is due. Idempotent. */
-    static boolean tick(Context c) {
-        Reply r = call(c, "POST", "/api/timer/tick", 25_000);
-        return r != null && r.ok();
+    /** Tells the Go timer to process anything that is due (idempotent) and returns its state, or null on failure. */
+    static JSONObject tick(Context c) {
+        return parse(call(c, "POST", "/api/timer/tick", 15_000));
     }
 
     /** The Go timer's state, or null if the backend could not be reached or answered garbage. */
     static JSONObject fetchTimer(Context c) {
-        Reply r = call(c, "GET", "/api/timer", 8_000);
+        return parse(call(c, "GET", "/api/timer", 8_000));
+    }
+
+    private static JSONObject parse(Reply r) {
         if (r == null || !r.ok()) {
             return null;
         }

@@ -52,12 +52,15 @@ public class TimerReceiver extends BroadcastReceiver {
         if (!Timers.timerActive(c)) {
             return;
         }
-        Timers.tick(c);
-        JSONObject t = Timers.fetchTimer(c);
-        int[] miss = {0};
-        if (t != null && !Timers.adopt(c, t, miss) && !t.optBoolean("active")) {
-            // Cancelled on the Go side: do not warn about a timer that no longer exists.
+        JSONObject t = Timers.tick(c);
+        if (t != null && !t.optBoolean("active")) {
+            // Cancelled or finished on the Go side: do not warn about a timer that no longer exists.
             Timers.cancelLocal(c);
+            return;
+        }
+        if (t != null && t.optLong("endsAtMs") - System.currentTimeMillis() > 75_000) {
+            // Extended since this alarm was set: re-arm for the new times instead of warning now.
+            Timers.adopt(c, t, new int[1]);
             return;
         }
         Timers.postWarning(c);
@@ -69,19 +72,30 @@ public class TimerReceiver extends BroadcastReceiver {
         if (Timers.endsAt(c) == 0) {
             return;
         }
-        boolean ticked = Timers.tick(c);
-        JSONObject t = Timers.fetchTimer(c);
-        if (t != null && t.optBoolean("active") && t.optLong("endsAtMs") > System.currentTimeMillis() + 2_000) {
-            // Extended (+5 min) while we slept: follow the Go timer instead of announcing the end.
-            Timers.saveTimer(c, t.optLong("endsAtMs"), t.optLong("warnAtMs"), null);
-            Timers.scheduleAlarms(c);
-            TimerService.refresh(c);
-            Timers.notifyChanged();
-            return;
+        // The Go side sends the keys in the background (about 4 s), so poll until it is done.
+        long deadline = System.currentTimeMillis() + 30_000;
+        JSONObject t = Timers.tick(c);
+        while (t != null && t.optBoolean("active") && System.currentTimeMillis() < deadline) {
+            long ends = t.optLong("endsAtMs");
+            if (ends > System.currentTimeMillis() + 2_000) {
+                // Extended (+5 min) while we slept: follow the Go timer instead of announcing the end.
+                Timers.saveTimer(c, ends, t.optLong("warnAtMs"), null);
+                Timers.scheduleAlarms(c);
+                TimerService.refresh(c);
+                Timers.notifyChanged();
+                return;
+            }
+            try {
+                Thread.sleep(1_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            t = Timers.tick(c);
         }
         Timers.cancelAlarms(c);
         Timers.clearTimer(c);
-        Timers.postEnd(c, ticked);
+        Timers.postEnd(c, t == null ? null : t.optJSONObject("last"));
         TimerService.refresh(c);
         Timers.notifyChanged();
         Timers.scheduleIdleStop(c, Timers.IDLE_STOP_DELAY_MS);

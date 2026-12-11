@@ -221,7 +221,9 @@ public class MainActivity extends Activity implements Backend.Listener {
 
     private void askForNotifications() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && !Timers.prefs(this).getBoolean("askedNotifications", false)
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            Timers.prefs(this).edit().putBoolean("askedNotifications", true).apply();
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
         }
     }
@@ -326,7 +328,14 @@ public class MainActivity extends Activity implements Backend.Listener {
         /** The page started (or changed) the viewing timer: keep the process alive and wake up at the warning and end. */
         @JavascriptInterface
         public void timerStarted(long endsAtMs, long warnAtMs, String title) {
+            // The page repeats this call on every refresh; do nothing if the timer is already armed.
+            boolean same = Timers.endsAt(MainActivity.this) == endsAtMs
+                    && Timers.prefs(MainActivity.this).getLong("warnAt", 0) == warnAtMs
+                    && TimerService.running;
             Timers.saveTimer(MainActivity.this, endsAtMs, warnAtMs, title == null ? "" : title);
+            if (same) {
+                return;
+            }
             Timers.scheduleAlarms(MainActivity.this);
             runOnUiThread(() -> {
                 askForNotifications();
