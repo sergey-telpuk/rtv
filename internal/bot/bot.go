@@ -98,7 +98,7 @@ func (b *Bot) handleMessage(ctx context.Context, msg *telegram.Message) {
 	}
 	if !b.isAllowed(msg.From.ID) {
 		b.logger.Warn("unauthorized message rejected", "user_id", msg.From.ID, "username", msg.From.Username)
-		text := fmt.Sprintf("Доступ запрещён.\nВаш Telegram ID: %d", msg.From.ID)
+		text := fmt.Sprintf("Access denied.\nYour Telegram ID: %d", msg.From.ID)
 		if err := b.api.SendMessage(ctx, msg.Chat.ID, text, nil); err != nil {
 			b.logger.Error("failed to send unauthorized reply", "error", err)
 		}
@@ -108,12 +108,12 @@ func (b *Bot) handleMessage(ctx context.Context, msg *telegram.Message) {
 	cmd := parseCommand(msg.Text)
 	switch cmd {
 	case "/start":
-		text := fmt.Sprintf("Привет! Это пульт управления Samsung Smart TV (%s).\nВыберите действие на клавиатуре ниже:", b.tv.Name())
+		text := fmt.Sprintf("Hello! This is a Samsung Smart TV remote control (%s).\nChoose an action below:", b.tv.Name())
 		if err := b.api.SendMessage(ctx, msg.Chat.ID, text, RemoteKeyboard()); err != nil {
 			b.logger.Error("failed to send /start response", "error", err)
 		}
 	case "/remote":
-		if err := b.api.SendMessage(ctx, msg.Chat.ID, "Пульт управления Samsung TV:", RemoteKeyboard()); err != nil {
+		if err := b.api.SendMessage(ctx, msg.Chat.ID, "Samsung TV Remote:", RemoteKeyboard()); err != nil {
 			b.logger.Error("failed to send /remote response", "error", err)
 		}
 	case "/help":
@@ -121,7 +121,7 @@ func (b *Bot) handleMessage(ctx context.Context, msg *telegram.Message) {
 			b.logger.Error("failed to send /help response", "error", err)
 		}
 	default:
-		text := "Неизвестная команда. Используйте /remote, чтобы открыть пульт, или /help для справки."
+		text := "Unknown command. Use /remote to open the remote control, or /help for usage info."
 		if err := b.api.SendMessage(ctx, msg.Chat.ID, text, nil); err != nil {
 			b.logger.Error("failed to send fallback response", "error", err)
 		}
@@ -131,20 +131,20 @@ func (b *Bot) handleMessage(ctx context.Context, msg *telegram.Message) {
 func (b *Bot) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) {
 	if !b.isAllowed(cb.From.ID) {
 		b.logger.Warn("unauthorized callback rejected", "user_id", cb.From.ID, "username", cb.From.Username)
-		if err := b.api.AnswerCallbackQuery(ctx, cb.ID, "Доступ запрещён", true); err != nil {
+		if err := b.api.AnswerCallbackQuery(ctx, cb.ID, "Access denied", true); err != nil {
 			b.logger.Error("failed to answer unauthorized callback", "error", err)
 		}
 		return
 	}
 
 	if !strings.HasPrefix(cb.Data, callbackKeyPrefix) {
-		_ = b.api.AnswerCallbackQuery(ctx, cb.ID, "Неизвестное действие", false)
+		_ = b.api.AnswerCallbackQuery(ctx, cb.ID, "Unknown action", false)
 		return
 	}
 
 	key := tv.Key(strings.TrimPrefix(cb.Data, callbackKeyPrefix))
 	if !tv.ValidKey(key) {
-		_ = b.api.AnswerCallbackQuery(ctx, cb.ID, "Неподдерживаемая кнопка", false)
+		_ = b.api.AnswerCallbackQuery(ctx, cb.ID, "Unsupported button", false)
 		return
 	}
 
@@ -153,7 +153,7 @@ func (b *Bot) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) {
 
 	if err := b.tv.SendKey(actionCtx, key); err != nil {
 		b.logger.Error("failed to send key to tv", "key", key, "user_id", cb.From.ID, "error", err)
-		errMsg := fmt.Sprintf("Ошибка: %v", err)
+		errMsg := fmt.Sprintf("Error: %v", err)
 		if len(errMsg) > 180 {
 			errMsg = errMsg[:177] + "..."
 		}
@@ -183,19 +183,19 @@ func parseCommand(text string) string {
 
 func helpText() string {
 	return strings.Join([]string{
-		"Управление Samsung Smart TV через Telegram:",
+		"Control your Samsung Smart TV via Telegram:",
 		"",
-		"Команды:",
-		"/start — приветствие и открытие пульта",
-		"/remote — открыть интерактивный пульт",
-		"/help — показать эту справку",
+		"Commands:",
+		"/start — welcome message and open remote",
+		"/remote — open the inline remote control",
+		"/help — show this help message",
 		"",
-		"Доступные кнопки на пульте:",
-		"• Питание, Источник, Без звука",
-		"• Громкость +/-, Канал +/-",
-		"• Стрелки, OK, Назад, Домой, Меню",
+		"Available remote buttons:",
+		"• Power, Source, Mute",
+		"• Volume +/-, Channel +/-",
+		"• Arrows, OK, Back, Home, Menu",
 		"",
-		"При первом подключении подтвердите запрос «Разрешить» на экране телевизора — токен сохранится автоматически.",
+		"On first connection, approve the \"Allow\" prompt on your TV screen — the pairing token is saved automatically.",
 	}, "\n")
 }
 
@@ -211,12 +211,12 @@ func RemoteKeyboard() *telegram.InlineKeyboardMarkup {
 	return &telegram.InlineKeyboardMarkup{
 		InlineKeyboard: [][]telegram.InlineKeyboardButton{
 			{
-				btn("⏻ Питание", tv.KeyPower),
-				btn("📺 Источник", tv.KeySource),
-				btn("🔇 Без звука", tv.KeyMute),
+				btn("⏻ Power", tv.KeyPower),
+				btn("📺 Source", tv.KeySource),
+				btn("🔇 Mute", tv.KeyMute),
 			},
 			{
-				btn("🔊 Громк +", tv.KeyVolUp),
+				btn("🔊 Vol +", tv.KeyVolUp),
 				btn("⬆️", tv.KeyUp),
 				btn("CH +", tv.KeyChUp),
 			},
@@ -226,14 +226,14 @@ func RemoteKeyboard() *telegram.InlineKeyboardMarkup {
 				btn("➡️", tv.KeyRight),
 			},
 			{
-				btn("🔉 Громк -", tv.KeyVolDown),
+				btn("🔉 Vol -", tv.KeyVolDown),
 				btn("⬇️", tv.KeyDown),
 				btn("CH -", tv.KeyChDown),
 			},
 			{
-				btn("↩️ Назад", tv.KeyReturn),
-				btn("🏠 Домой", tv.KeyHome),
-				btn("☰ Меню", tv.KeyMenu),
+				btn("↩️ Back", tv.KeyReturn),
+				btn("🏠 Home", tv.KeyHome),
+				btn("☰ Menu", tv.KeyMenu),
 			},
 		},
 	}

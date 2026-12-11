@@ -70,7 +70,7 @@ func TestBotCommandsAndAuthorization(t *testing.T) {
 			Text: "/start",
 		},
 	})
-	if len(api.messages) != 1 || !strings.Contains(api.messages[0].text, "Доступ запрещён") || api.messages[0].markup != nil {
+	if len(api.messages) != 1 || !strings.Contains(api.messages[0].text, "Access denied") || api.messages[0].markup != nil {
 		t.Fatalf("expected unauthorized rejection without keyboard, got %+v", api.messages)
 	}
 
@@ -141,7 +141,7 @@ func TestBotCallbackDispatchesToTV(t *testing.T) {
 			Data: "key:KEY_VOLUP",
 		},
 	})
-	if len(api.callbacks) != 2 || api.callbacks[1].showAlert || api.callbacks[1].text != "Громкость +" {
+	if len(api.callbacks) != 2 || api.callbacks[1].showAlert || api.callbacks[1].text != "Volume +" {
 		t.Fatalf("unexpected callback answer: %+v", api.callbacks[1])
 	}
 	if mockTV.State().Volume != 21 {

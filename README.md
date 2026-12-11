@@ -1,79 +1,79 @@
-# rtv — Telegram-бот для управления Samsung Smart TV
+# rtv — Telegram Bot for Samsung Smart TV Control
 
-Telegram-бот на Go для дистанционного управления телевизором Samsung Smart TV из чата Telegram с помощью интерактивной inline-клавиатуры.
+A Go Telegram bot for controlling a Samsung Smart TV from Telegram using an interactive inline keyboard remote.
 
-## Возможности
+## Features
 
-- **Интерактивный пульт (inline-клавиатура)**: питание, источник сигнала, без звука, громкость `+/-`, каналы `+/-`, стрелки, `OK`, `Назад`, `Домой`, `Меню`.
-- **Команды бота**:
-  - `/start` — приветствие и открытие пульта;
-  - `/remote` — открыть пульт управления;
-  - `/help` — справка по командам и подключению.
-- **Ограничение доступа**: управление доступно только пользователям из `ALLOWED_USER_IDS`.
-- **Архитектура на интерфейсе `tv.Controller`**:
-  - `samsung` *(основной, по умолчанию)* — сетевой драйвер для Samsung Smart TV (Tizen WebSocket API, порт `8002` WSS с автосохранением токена сопряжения или порт `8001` WS);
-  - `samsung_legacy` — драйвер для более старых Samsung Smart TV (TCP-протокол на порту `55000`, серии C/D/E/F);
-  - `mock` — эмулятор телевизора в памяти для локальной отладки и unit-тестов без физического ТВ.
+- **Inline remote control keyboard**: Power, Source, Mute, Volume `+/-`, Channel `+/-`, directional arrows, `OK`, `Back`, `Home`, `Menu`.
+- **Bot commands**:
+  - `/start` — welcome message and open remote;
+  - `/remote` — open the inline remote control;
+  - `/help` — show usage and pairing instructions.
+- **Access control**: restricted to Telegram user IDs listed in `ALLOWED_USER_IDS`.
+- **Pluggable `tv.Controller` interface**:
+  - `samsung` *(primary, default)* — Samsung Smart TV network driver using the Tizen WebSocket API (`wss://<ip>:8002` with automatic token pairing, or `ws://<ip>:8001`);
+  - `samsung_legacy` — TCP remote protocol on port `55000` for older pre-Tizen Samsung Smart TVs (C/D/E/F series);
+  - `mock` — in-memory TV emulator for local development and unit tests without hardware.
 
 ---
 
-## Пошаговая настройка
+## Setup
 
-### 1. Получите токен бота в Telegram
+### 1. Get a Telegram Bot Token
 
-1. Откройте [@BotFather](https://t.me/BotFather) в Telegram и отправьте команду `/newbot`.
-2. Укажите имя и username бота (должен заканчиваться на `bot`).
-3. Скопируйте выданный токен вида `123456789:ABCDEF...` — это значение `TELEGRAM_TOKEN`.
+1. Open [@BotFather](https://t.me/BotFather) in Telegram and send `/newbot`.
+2. Choose a display name and a username ending with `bot`.
+3. Copy the generated token (`123456789:ABCDEF...`) into `TELEGRAM_TOKEN`.
 
-### 2. Узнайте свой Telegram User ID
+### 2. Find Your Telegram User ID
 
-- Напишите боту [@userinfobot](https://t.me/userinfobot) — он пришлёт ваш числовой `Id`.
-- Либо запустите бота с временным ID и отправьте ему `/start`: бот ответит `Доступ запрещён` и покажет ваш Telegram ID.
+- Message [@userinfobot](https://t.me/userinfobot) to get your numeric `Id`.
+- Or start the bot with a placeholder ID and send `/start`: the bot replies with `Access denied` and prints your Telegram ID.
 
-Укажите один или несколько ID через запятую в `ALLOWED_USER_IDS`.
+Set one or more comma-separated IDs in `ALLOWED_USER_IDS`.
 
-### 3. Найдите IP-адрес телевизора Samsung
+### 3. Find Your Samsung TV IP Address
 
-Телевизор и хост с ботом должны находиться в одной локальной сети.
+Make sure the TV and the host running the bot are on the same local network.
 
-- **На телевизоре**: `Настройки` → `Общие` → `Сеть` → `Состояние сети` → `Настройки IP` (на более старых моделях: `Меню` → `Сеть` → `Состояние сети`).
-- **В панели роутера**: откройте список подключённых DHCP-клиентов и найдите устройство Samsung. Рекомендуется закрепить за ТВ статический IP в DHCP-резервации роутера.
+- **On the TV**: `Settings` → `General` → `Network` → `Network Status` → `IP Settings` (on older models: `Menu` → `Network` → `Network Status`).
+- **In your router admin panel**: check the DHCP client list for the Samsung TV. Setting a static DHCP lease for the TV is recommended.
 
-### 4. Первое подключение и сопряжение (Pairing)
+### 4. First-Time Pairing
 
-1. Включите телевизор и запустите бота с `TV_DRIVER=samsung` и `TV_IP=<IP телевизора>`.
-2. Откройте `/remote` в Telegram и нажмите любую кнопку.
-3. На экране телевизора появится запрос на подключение устройства (`RTV Telegram Bot`) — нажмите **«Разрешить» (Allow)** с обычного пульта.
-4. Телевизор выдаст токен, который бот автоматически сохранит в файл `TV_TOKEN_FILE` (по умолчанию `.tv_token`), чтобы не спрашивать разрешение повторно.
+1. Turn on the TV and start the bot with `TV_DRIVER=samsung` and `TV_IP=<your TV IP>`.
+2. Send `/remote` in Telegram and press any button.
+3. On the TV screen, approve the connection prompt (`RTV Telegram Bot`) by selecting **Allow** with your physical remote.
+4. The TV returns a pairing token that the bot automatically saves to `TV_TOKEN_FILE` (default `.tv_token`) so you won't be prompted again.
 
-> **Совет для старых моделей Smart TV**: если порт `8002` (WSS) не отвечает, попробуйте `TV_USE_TLS=false` (порт `8001`) или `TV_DRIVER=samsung_legacy` (порт `55000`).
+> **Tip for older Smart TVs**: if port `8002` (WSS) does not respond, try `TV_USE_TLS=false` (port `8001`) or `TV_DRIVER=samsung_legacy` (port `55000`).
 >
-> **Примечание про ИК-управление**: если конкретная модификация (например, очень старый не-Smart LED22) не поддерживает сетевое управление по LAN/Wi-Fi, управлять им можно только по ИК-каналу — в этом случае потребуется Wi-Fi ИК-пульт (IR blaster, например Broadlink/Tuya).
+> **Note on IR-only TVs**: if a very old non-smart model (such as a non-smart LED22) does not support LAN/Wi-Fi remote control, it only accepts IR and would require a Wi-Fi IR blaster (e.g., Broadlink or Tuya).
 
 ---
 
-## Переменные окружения
+## Environment Variables
 
-| Переменная | Обязательна | По умолчанию | Описание |
+| Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `TELEGRAM_TOKEN` | Да | — | Токен Telegram-бота от `@BotFather` |
-| `ALLOWED_USER_IDS` | Да | — | Разрешённые Telegram User ID через запятую (например `123456,789012`) |
-| `TV_DRIVER` | Нет | `samsung` | Драйвер ТВ: `samsung`, `samsung_legacy` или `mock` |
-| `TV_IP` | Для `samsung*` | — | IP-адрес телевизора в локальной сети |
-| `TV_USE_TLS` | Нет | `true` | Использовать WSS (порт `8002`) для `samsung`; при `false` используется WS (`8001`) |
-| `TV_PORT` | Нет | `8002` / `8001` / `55000` | Переопределение порта подключения к ТВ |
-| `TV_APP_NAME` | Нет | `RTV Telegram Bot` | Имя клиента при запросе сопряжения на экране ТВ |
-| `TV_TOKEN` | Нет | — | Заранее известный токен сопряжения (если не задан, читается из `TV_TOKEN_FILE`) |
-| `TV_TOKEN_FILE` | Нет | `.tv_token` | Путь к файлу для сохранения токена сопряжения |
-| `TV_MAC` | Нет | — | MAC-адрес ТВ для Wake-on-LAN при нажатии «Питание», если ТВ выключен |
+| `TELEGRAM_TOKEN` | Yes | — | Telegram bot token from `@BotFather` |
+| `ALLOWED_USER_IDS` | Yes | — | Comma-separated allowed Telegram user IDs (e.g. `123456,789012`) |
+| `TV_DRIVER` | No | `samsung` | TV driver: `samsung`, `samsung_legacy`, or `mock` |
+| `TV_IP` | For `samsung*` | — | Local IP address of the Samsung TV |
+| `TV_USE_TLS` | No | `true` | Use WSS (port `8002`) for `samsung`; set `false` for WS (`8001`) |
+| `TV_PORT` | No | `8002` / `8001` / `55000` | Override the TV connection port |
+| `TV_APP_NAME` | No | `RTV Telegram Bot` | Client name shown on the TV screen during pairing |
+| `TV_TOKEN` | No | — | Pre-paired token (if unset, loaded from `TV_TOKEN_FILE`) |
+| `TV_TOKEN_FILE` | No | `.tv_token` | File path used to persist the pairing token |
+| `TV_MAC` | No | — | TV MAC address for Wake-on-LAN when pressing Power while TV is off |
 
-Пример заполнения см. в [`.env.example`](.env.example).
+See [`.env.example`](.env.example) for a template.
 
 ---
 
-## Запуск
+## Running
 
-### Локально (Go 1.22+)
+### Locally (Go 1.22+)
 
 ```bash
 export TELEGRAM_TOKEN="123456789:ABCDEF..."
@@ -84,7 +84,7 @@ export TV_IP="192.168.1.50"
 go run ./cmd/rtv
 ```
 
-Для проверки без телевизора (эмулятор):
+To test without a physical TV (mock driver):
 
 ```bash
 TELEGRAM_TOKEN="123456789:ABCDEF..." \
@@ -93,7 +93,7 @@ TV_DRIVER="mock" \
 go run ./cmd/rtv
 ```
 
-### В Docker
+### With Docker
 
 ```bash
 docker build -t rtv .
@@ -107,11 +107,11 @@ docker run -d --name rtv --restart unless-stopped \
   rtv
 ```
 
-*(Если используется `TV_MAC` для Wake-on-LAN, запускайте контейнер с `--network host`, чтобы UDP-пакет дошёл до локальной сети.)*
+*(If you use `TV_MAC` for Wake-on-LAN, run the container with `--network host` so the UDP broadcast reaches your LAN.)*
 
 ---
 
-## Тестирование
+## Testing
 
 ```bash
 go test -v -race ./...

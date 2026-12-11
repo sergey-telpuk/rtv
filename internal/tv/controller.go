@@ -24,21 +24,21 @@ const (
 )
 
 var keyLabels = map[Key]string{
-	KeyPower:   "Питание",
-	KeyVolUp:   "Громкость +",
-	KeyVolDown: "Громкость -",
-	KeyMute:    "Без звука",
-	KeyChUp:    "Канал +",
-	KeyChDown:  "Канал -",
-	KeySource:  "Источник",
-	KeyUp:      "Вверх",
-	KeyDown:    "Вниз",
-	KeyLeft:    "Влево",
-	KeyRight:   "Вправо",
+	KeyPower:   "Power",
+	KeyVolUp:   "Volume +",
+	KeyVolDown: "Volume -",
+	KeyMute:    "Mute",
+	KeyChUp:    "Channel +",
+	KeyChDown:  "Channel -",
+	KeySource:  "Source",
+	KeyUp:      "Up",
+	KeyDown:    "Down",
+	KeyLeft:    "Left",
+	KeyRight:   "Right",
 	KeyEnter:   "OK",
-	KeyReturn:  "Назад",
-	KeyHome:    "Домой",
-	KeyMenu:    "Меню",
+	KeyReturn:  "Back",
+	KeyHome:    "Home",
+	KeyMenu:    "Menu",
 }
 
 // ValidKey reports whether k is a supported remote control key.
@@ -47,7 +47,7 @@ func ValidKey(k Key) bool {
 	return ok
 }
 
-// KeyLabel returns a human-readable Russian label for the key.
+// KeyLabel returns a human-readable label for the key.
 func KeyLabel(k Key) string {
 	if label, ok := keyLabels[k]; ok {
 		return label
