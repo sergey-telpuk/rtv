@@ -78,6 +78,10 @@ else
       TV_DRIVER=samsung
       name=$(sed -n 's/.*"name" *: *"\([^"]*\)".*/\1/p' "$APP_DIR/.tvinfo" | head -n1)
       say "Found TV${name:+: $name} (Tizen, 2016+)"
+      # 2018+ models take the remote over wss://:8002 (the app's default); older Tizen only over ws://:8001.
+      if [ -z "${TV_USE_TLS:-}" ] && ! timeout 4 bash -c "exec 3<>/dev/tcp/$TV_IP/8002" 2>/dev/null; then
+        TV_USE_TLS=false
+      fi
     elif timeout 4 bash -c "exec 3<>/dev/tcp/$TV_IP/55000" 2>/dev/null; then
       TV_DRIVER=samsung_legacy
       say "Found an older Samsung TV (2014-2015, port 55000)"
@@ -94,6 +98,7 @@ else
     printf "ALLOWED_USER_IDS='%s'\n" "$ALLOWED_USER_IDS"
     printf "TV_DRIVER='%s'\n" "$TV_DRIVER"
     printf "TV_IP='%s'\n" "$TV_IP"
+    if [ -n "${TV_USE_TLS:-}" ]; then printf "TV_USE_TLS='%s'\n" "$TV_USE_TLS"; fi
     printf "TV_TOKEN_FILE='%s'\n" "$APP_DIR/.tv_token"
     printf "WEB_PORT='%s'\n" "${WEB_PORT:-8080}"
     echo "# Optional: TV_MAC=aa:bb:cc:dd:ee:ff (Wake-on-LAN), YOUTUBE_API_KEY=..., WEB_URL=http://192.168.1.50:8080"
@@ -129,7 +134,7 @@ EOF
 cat > "$PREFIX/bin/rtv-stop" <<EOF
 #!$PREFIX/bin/bash
 pkill -f "$APP_DIR/run.sh" || true
-pkill -f "^$BIN\\\$" || true
+pkill -f "$BIN\\\$" || true
 termux-wake-unlock 2>/dev/null || true
 echo "rtv stopped"
 EOF

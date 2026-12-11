@@ -151,7 +151,7 @@ How the UI picks its backend:
 | `GET` | `/api/state` | Current state: `{"driver":"mock","live":true,"seq":3,"state":{"power":true,"volume":21,"muted":false,"channel":5,"source":"TV"}}`. `live` is `false` (and `state` is `null`) for real TV drivers, which cannot report state |
 | `POST` | `/api/key` | Send a key: body `{"key":"KEY_VOLUP"}`. Supported keys: `KEY_POWER`, `KEY_VOLUP`, `KEY_VOLDOWN`, `KEY_MUTE`, `KEY_CHUP`, `KEY_CHDOWN`, `KEY_SOURCE`, `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_ENTER`, `KEY_RETURN`, `KEY_HOME`, `KEY_MENU`, `KEY_0`…`KEY_9` |
 | `POST` | `/api/app` | Launch an app: `{"app":"youtube"}`, or play a video: `{"app":"youtube","videoId":"dQw4w9WgXcQ","title":"…"}` (`501` for drivers that cannot launch apps) |
-| `GET` | `/api/yt/search?q=…` (alias `/api/youtube/search`) | Search YouTube: `{"results":[{"id","title","channel","duration","thumbnail"}]}` |
+| `GET` | `/api/youtube/search?q=…` | Search YouTube: `{"results":[{"id","title","channel","duration","thumbnail"}]}` |
 | `GET` | `/api/events` | Server-sent events stream (`event: state`) pushed after every key press — including presses from the bot's inline keyboard |
 | `GET` | `/healthz` | Liveness probe |
 
