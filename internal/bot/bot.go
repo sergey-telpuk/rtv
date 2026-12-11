@@ -24,6 +24,7 @@ type Bot struct {
 	tv           tv.Controller
 	allowedUsers map[int64]struct{}
 	logger       *slog.Logger
+	webAppURL    string
 }
 
 // New creates a new Bot instance.
@@ -41,6 +42,26 @@ func New(api telegram.API, controller tv.Controller, allowedUsers map[int64]stru
 		allowedUsers: allowedCopy,
 		logger:       logger,
 	}
+}
+
+// WithWebAppURL enables the "Open Remote App" Mini App button on /start and /remote.
+// The URL must be a public https:// address of the built-in web UI.
+func (b *Bot) WithWebAppURL(url string) *Bot {
+	b.webAppURL = strings.TrimSpace(url)
+	return b
+}
+
+func (b *Bot) keyboard() *telegram.InlineKeyboardMarkup {
+	kb := RemoteKeyboard()
+	if b.webAppURL == "" {
+		return kb
+	}
+	row := []telegram.InlineKeyboardButton{{
+		Text:   "📱 Open Remote App",
+		WebApp: &telegram.WebAppInfo{URL: b.webAppURL},
+	}}
+	kb.InlineKeyboard = append([][]telegram.InlineKeyboardButton{row}, kb.InlineKeyboard...)
+	return kb
 }
 
 // Run starts long polling for Telegram updates until ctx is cancelled.
@@ -109,11 +130,11 @@ func (b *Bot) handleMessage(ctx context.Context, msg *telegram.Message) {
 	switch cmd {
 	case "/start":
 		text := fmt.Sprintf("Hello! This is a Samsung Smart TV remote control (%s).\nChoose an action below:", b.tv.Name())
-		if err := b.api.SendMessage(ctx, msg.Chat.ID, text, RemoteKeyboard()); err != nil {
+		if err := b.api.SendMessage(ctx, msg.Chat.ID, text, b.keyboard()); err != nil {
 			b.logger.Error("failed to send /start response", "error", err)
 		}
 	case "/remote":
-		if err := b.api.SendMessage(ctx, msg.Chat.ID, "Samsung TV Remote:", RemoteKeyboard()); err != nil {
+		if err := b.api.SendMessage(ctx, msg.Chat.ID, "Samsung TV Remote:", b.keyboard()); err != nil {
 			b.logger.Error("failed to send /remote response", "error", err)
 		}
 	case "/help":
@@ -194,6 +215,8 @@ func helpText() string {
 		"• Power, Source, Mute",
 		"• Volume +/-, Channel +/-",
 		"• Arrows, OK, Back, Home, Menu",
+		"",
+		"If the web UI is enabled, tap \"Open Remote App\" for the full remote with a number pad and live TV preview.",
 		"",
 		"On first connection, approve the \"Allow\" prompt on your TV screen — the pairing token is saved automatically.",
 	}, "\n")

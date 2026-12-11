@@ -1,0 +1,521 @@
+(() => {
+  'use strict';
+
+  const KEY_LABELS = {
+    KEY_POWER: 'Power', KEY_VOLUP: 'Volume +', KEY_VOLDOWN: 'Volume -', KEY_MUTE: 'Mute',
+    KEY_CHUP: 'Channel +', KEY_CHDOWN: 'Channel -', KEY_SOURCE: 'Source',
+    KEY_UP: 'Up', KEY_DOWN: 'Down', KEY_LEFT: 'Left', KEY_RIGHT: 'Right',
+    KEY_ENTER: 'OK', KEY_RETURN: 'Back', KEY_HOME: 'Home', KEY_MENU: 'Menu',
+    KEY_0: '0', KEY_1: '1', KEY_2: '2', KEY_3: '3', KEY_4: '4',
+    KEY_5: '5', KEY_6: '6', KEY_7: '7', KEY_8: '8', KEY_9: '9',
+  };
+  const REPEATABLE = new Set(['KEY_VOLUP', 'KEY_VOLDOWN', 'KEY_CHUP', 'KEY_CHDOWN', 'KEY_UP', 'KEY_DOWN', 'KEY_LEFT', 'KEY_RIGHT']);
+  const SOURCES = ['TV', 'HDMI 1', 'HDMI 2', 'USB'];
+  const STORAGE_API = 'rtv.apiBase';
+  const STORAGE_DEMO = 'rtv.demoState';
+
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const initData = (tg && tg.initData) || '';
+
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    tv: $('tv'), modeLabel: $('modeLabel'), remote: $('remote'), toast: $('toast'),
+    chNum: $('chNum'), osdChannel: $('osdChannel'), artTitle: $('artTitle'),
+    sourceChip: $('sourceChip'), sourceName: $('sourceName'),
+    volFill: $('volFill'), volNum: $('volNum'), osdBottom: document.querySelector('.osd-bottom'),
+    msg: $('screenMessage'), msgTitle: $('screenMessageTitle'), msgText: $('screenMessageText'),
+    settings: $('settings'), settingsForm: $('settingsForm'), apiInput: $('apiInput'),
+    settingsStatus: $('settingsStatus'),
+  };
+
+  // ---------- Built-in demo TV (mirrors the Go mock driver) ----------
+
+  class DemoTV {
+    constructor() {
+      this.seq = 0;
+      this.reset(false);
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_DEMO) || 'null');
+        if (saved && typeof saved.volume === 'number') Object.assign(this.state, saved);
+      } catch (_) { /* ignore corrupted demo state */ }
+    }
+
+    reset(persist = true) {
+      this.state = { power: true, volume: 20, muted: false, channel: 1, sourceIdx: 0 };
+      this.digits = '';
+      if (persist) this.save();
+    }
+
+    save() {
+      try { localStorage.setItem(STORAGE_DEMO, JSON.stringify(this.state)); } catch (_) { /* storage may be unavailable */ }
+    }
+
+    snapshot(key) {
+      const s = this.state;
+      const snap = {
+        driver: 'demo', live: true, seq: this.seq,
+        state: { power: s.power, volume: s.volume, muted: s.muted, channel: s.channel, source: SOURCES[s.sourceIdx] },
+      };
+      if (key) { snap.key = key; snap.label = KEY_LABELS[key] || key; }
+      return snap;
+    }
+
+    press(key) {
+      if (!(key in KEY_LABELS)) throw new Error(`Unsupported key "${key}"`);
+      const s = this.state;
+      this.seq++;
+      if (!s.power && key !== 'KEY_POWER') return this.snapshot(key);
+
+      const digit = /^KEY_(\d)$/.exec(key);
+      if (digit) {
+        if (this.digits.length >= 3) this.digits = '';
+        this.digits += digit[1];
+        const n = parseInt(this.digits, 10);
+        if (n >= 1) s.channel = n;
+      } else {
+        this.digits = '';
+        switch (key) {
+          case 'KEY_POWER': s.power = !s.power; break;
+          case 'KEY_VOLUP': s.volume = Math.min(100, s.volume + 1); s.muted = false; break;
+          case 'KEY_VOLDOWN': s.volume = Math.max(0, s.volume - 1); break;
+          case 'KEY_MUTE': s.muted = !s.muted; break;
+          case 'KEY_CHUP': s.channel++; break;
+          case 'KEY_CHDOWN': s.channel = Math.max(1, s.channel - 1); break;
+          case 'KEY_SOURCE': s.sourceIdx = (s.sourceIdx + 1) % SOURCES.length; break;
+          default: break;
+        }
+      }
+      this.save();
+      return this.snapshot(key);
+    }
+  }
+
+  // ---------- Go API backend ----------
+
+  class ApiError extends Error {
+    constructor(message, status) { super(message); this.status = status; }
+  }
+
+  class ApiBackend {
+    constructor(base) {
+      this.base = (base || '').trim().replace(/\/+$/, '');
+      this.abort = null;
+      this.stopped = false;
+    }
+
+    url(path) { return this.base ? `${this.base}/${path}` : path; }
+
+    headers(extra) {
+      const h = Object.assign({}, extra);
+      if (initData) h.Authorization = `tma ${initData}`;
+      return h;
+    }
+
+    async request(path, opts = {}) {
+      let res;
+      try {
+        res = await fetch(this.url(path), Object.assign({ cache: 'no-store' }, opts, { headers: this.headers(opts.headers) }));
+      } catch (err) {
+        throw new ApiError(`Cannot reach the API${this.base ? ` at ${this.base}` : ''}.`, 0);
+      }
+      let body = null;
+      try { body = await res.json(); } catch (_) { /* non-JSON response */ }
+      if (!res.ok) throw new ApiError((body && body.error) || `HTTP ${res.status}`, res.status);
+      if (!body || typeof body.driver !== 'string') throw new ApiError('Unexpected API response.', res.status);
+      return body;
+    }
+
+    state() { return this.request('api/state'); }
+
+    press(key) {
+      return this.request('api/key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key }),
+      });
+    }
+
+    // Server-sent events read via fetch so the Telegram initData header can be sent.
+    async stream(onEvent, onDisconnect) {
+      while (!this.stopped) {
+        this.abort = new AbortController();
+        try {
+          const res = await fetch(this.url('api/events'), {
+            headers: this.headers({ Accept: 'text/event-stream' }),
+            cache: 'no-store',
+            signal: this.abort.signal,
+          });
+          if (!res.ok || !res.body) throw new ApiError(`HTTP ${res.status}`, res.status);
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = '';
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let idx;
+            while ((idx = buf.indexOf('\n\n')) !== -1) {
+              const chunk = buf.slice(0, idx);
+              buf = buf.slice(idx + 2);
+              const data = chunk.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('\n');
+              if (data) {
+                try { onEvent(JSON.parse(data)); } catch (_) { /* skip malformed event */ }
+              }
+            }
+          }
+        } catch (err) {
+          if (this.stopped) return;
+          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+        }
+        if (this.stopped) return;
+        onDisconnect();
+        await sleep(2000);
+      }
+    }
+
+    stop() {
+      this.stopped = true;
+      if (this.abort) this.abort.abort();
+    }
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // ---------- App state & rendering ----------
+
+  const demo = new DemoTV();
+  let mode = 'connecting';
+  let backend = null;
+  let lastSeq = -1;
+  let prev = null;
+  let toastTimer = 0;
+  let connectToken = 0;
+
+  function setMode(state, text) {
+    el.modeLabel.dataset.state = state;
+    el.modeLabel.textContent = text;
+  }
+
+  function showMessage(title, text) {
+    el.msgTitle.textContent = title;
+    el.msgText.textContent = text;
+    el.msg.hidden = false;
+  }
+
+  function hideMessage() { el.msg.hidden = true; }
+
+  function setRemoteEnabled(on) { el.remote.setAttribute('aria-disabled', on ? 'false' : 'true'); }
+
+  function showToast(text, isError) {
+    el.toast.textContent = text;
+    el.toast.classList.toggle('error', !!isError);
+    el.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.toast.classList.remove('show'), isError ? 3200 : 1300);
+  }
+
+  function retrigger(node, cls) {
+    node.classList.remove(cls);
+    void node.offsetWidth;
+    node.classList.add(cls);
+  }
+
+  function render(snap) {
+    const s = snap.state;
+    if (!snap.live || !s) {
+      el.tv.dataset.power = 'on';
+      el.tv.dataset.muted = 'false';
+      el.tv.dataset.source = 'tv';
+      showMessage(`Connected to ${snap.driver} TV`, 'Live state is only available with the mock driver. Key presses are sent to your TV and shown here as notifications.');
+      return;
+    }
+    hideMessage();
+    el.tv.dataset.power = s.power ? 'on' : 'off';
+    el.tv.dataset.muted = String(!!s.muted);
+    el.tv.dataset.source = s.source === 'TV' ? 'tv' : 'external';
+    el.tv.style.setProperty('--hue', String((s.channel * 47 + 200) % 360));
+    el.chNum.textContent = String(s.channel);
+    el.artTitle.textContent = `Channel ${s.channel}`;
+    el.sourceChip.textContent = s.source;
+    el.sourceName.textContent = s.source;
+    el.volFill.style.width = `${Math.max(0, Math.min(100, s.volume))}%`;
+    el.volNum.textContent = String(s.volume);
+
+    if (prev && s.power) {
+      if (prev.channel !== s.channel) retrigger(el.osdChannel, 'bump');
+      if (prev.volume !== s.volume) {
+        retrigger(el.osdBottom, 'flash');
+        setTimeout(() => el.osdBottom.classList.remove('flash'), 600);
+      }
+    }
+    prev = Object.assign({}, s);
+  }
+
+  function apply(snap, initial) {
+    if (!initial && snap.seq <= lastSeq) return;
+    lastSeq = snap.seq;
+    render(snap);
+    if (snap.key && !initial) {
+      let label = snap.label || KEY_LABELS[snap.key] || snap.key;
+      if (snap.state && !snap.state.power && snap.key !== 'KEY_POWER') label += ' · TV is off';
+      if (snap.key === 'KEY_POWER' && snap.state) label = snap.state.power ? 'Power on' : 'Power off';
+      showToast(label);
+    }
+  }
+
+  // ---------- Connection management ----------
+
+  function startDemo() {
+    teardown();
+    mode = 'demo';
+    lastSeq = -1;
+    prev = null;
+    setMode('demo', 'Demo · built-in TV');
+    setRemoteEnabled(true);
+    apply(demo.snapshot(), true);
+  }
+
+  function teardown() {
+    connectToken++;
+    if (backend) backend.stop();
+    backend = null;
+  }
+
+  async function connect(base) {
+    teardown();
+    const token = connectToken;
+    mode = 'api';
+    lastSeq = -1;
+    prev = null;
+    const api = new ApiBackend(base);
+    backend = api;
+    setMode('', 'Connecting…');
+
+    for (;;) {
+      try {
+        const snap = await api.state();
+        if (token !== connectToken) return;
+        apply(snap, true);
+        setMode('live', `Live · ${snap.driver} driver`);
+        setRemoteEnabled(true);
+        api.stream((ev) => apply(ev, false), async () => {
+          if (token !== connectToken) return;
+          setMode('error', 'Reconnecting…');
+          try {
+            const s = await api.state();
+            if (token === connectToken) { apply(s, true); setMode('live', `Live · ${s.driver} driver`); }
+          } catch (_) { /* next stream attempt retries */ }
+        });
+        return;
+      } catch (err) {
+        if (token !== connectToken) return;
+        el.tv.dataset.power = 'off';
+        setRemoteEnabled(false);
+        if (err.status === 401 || err.status === 403) {
+          setMode('error', err.status === 403 ? 'Access denied' : 'Not authorized');
+          showMessage(err.status === 403 ? 'Access denied' : 'Telegram sign-in required', err.message);
+          return;
+        }
+        setMode('error', 'API unavailable');
+        showMessage('Cannot connect to the TV server', `${err.message} Retrying… Open Settings to change the API URL or switch to the demo TV.`);
+        await sleep(5000);
+        if (token !== connectToken) return;
+      }
+    }
+  }
+
+  async function probeSameOrigin() {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
+    try {
+      const res = await fetch('api/state', {
+        cache: 'no-store',
+        signal: ctrl.signal,
+        headers: initData ? { Authorization: `tma ${initData}` } : {},
+      });
+      if (!(res.headers.get('content-type') || '').includes('application/json')) return false;
+      const body = await res.json();
+      return (res.ok && typeof body.driver === 'string') || ((res.status === 401 || res.status === 403) && typeof body.error === 'string');
+    } catch (_) {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function configuredApi() {
+    try { return localStorage.getItem(STORAGE_API) || ''; } catch (_) { return ''; }
+  }
+
+  function saveApi(value) {
+    try {
+      if (value) localStorage.setItem(STORAGE_API, value);
+      else localStorage.removeItem(STORAGE_API);
+    } catch (_) { /* storage may be unavailable */ }
+  }
+
+  async function start() {
+    const params = new URLSearchParams(location.search);
+    if (params.has('api')) saveApi((params.get('api') || '').trim());
+    const api = configuredApi();
+    if (api) return connect(api);
+    const staticHost = location.protocol === 'file:' || /\.github\.io$/i.test(location.hostname);
+    if (!staticHost && await probeSameOrigin()) return connect('');
+    startDemo();
+  }
+
+  // ---------- Key presses ----------
+
+  async function press(key, button) {
+    if (el.remote.getAttribute('aria-disabled') === 'true') return;
+    haptic();
+    if (mode === 'demo') {
+      apply(demo.press(key), false);
+      return;
+    }
+    if (mode !== 'api' || !backend) return;
+    const api = backend;
+    if (button) button.classList.add('pending');
+    try {
+      apply(await api.press(key), false);
+    } catch (err) {
+      if (api === backend) showToast(err.message || 'Request failed', true);
+    } finally {
+      if (button) button.classList.remove('pending');
+    }
+  }
+
+  function haptic() {
+    try { if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light'); } catch (_) { /* unsupported client */ }
+  }
+
+  let repeatTimer = 0;
+  let repeatInterval = 0;
+
+  function stopRepeat() {
+    clearTimeout(repeatTimer);
+    clearInterval(repeatInterval);
+  }
+
+  el.remote.addEventListener('pointerdown', (e) => {
+    const btn = e.target.closest('[data-key]');
+    if (!btn || e.button > 0) return;
+    e.preventDefault();
+    btn.classList.add('pressed');
+    const key = btn.dataset.key;
+    press(key, btn);
+    stopRepeat();
+    if (REPEATABLE.has(key)) {
+      repeatTimer = setTimeout(() => {
+        repeatInterval = setInterval(() => press(key, null), 160);
+      }, 450);
+    }
+    const release = () => {
+      btn.classList.remove('pressed');
+      stopRepeat();
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+  });
+
+  // Keyboard activation of a focused button (pointer presses are handled above).
+  el.remote.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-key]');
+    if (btn && e.detail === 0) press(btn.dataset.key, btn);
+  });
+
+  el.remote.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  const KEYMAP = {
+    ArrowUp: 'KEY_UP', ArrowDown: 'KEY_DOWN', ArrowLeft: 'KEY_LEFT', ArrowRight: 'KEY_RIGHT',
+    Enter: 'KEY_ENTER', Backspace: 'KEY_RETURN', Escape: 'KEY_RETURN',
+    '+': 'KEY_VOLUP', '=': 'KEY_VOLUP', '-': 'KEY_VOLDOWN', _: 'KEY_VOLDOWN',
+    PageUp: 'KEY_CHUP', PageDown: 'KEY_CHDOWN',
+    m: 'KEY_MUTE', p: 'KEY_POWER', s: 'KEY_SOURCE', h: 'KEY_HOME', Tab: 'KEY_MENU',
+  };
+
+  document.addEventListener('keydown', (e) => {
+    if (el.settings.open || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const key = /^[0-9]$/.test(k) ? `KEY_${k}` : KEYMAP[k];
+    if (!key) return;
+    if (k === 'Enter' && document.activeElement && document.activeElement.matches('[data-key]')) return;
+    e.preventDefault();
+    const btn = el.remote.querySelector(`[data-key="${key}"]`);
+    if (btn) {
+      btn.classList.add('pressed');
+      setTimeout(() => btn.classList.remove('pressed'), 120);
+    }
+    press(key, btn);
+  });
+
+  // ---------- Settings ----------
+
+  $('settingsBtn').addEventListener('click', () => {
+    el.apiInput.value = configuredApi();
+    el.settingsStatus.textContent = mode === 'demo'
+      ? 'Currently using the built-in demo TV.'
+      : `Currently connected to ${backend && backend.base ? backend.base : 'this server'}.`;
+    el.settingsStatus.classList.remove('error');
+    el.settings.showModal();
+  });
+
+  $('cancelSettingsBtn').addEventListener('click', () => el.settings.close());
+
+  $('resetDemoBtn').addEventListener('click', () => {
+    demo.reset();
+    if (mode === 'demo') startDemo();
+    el.settingsStatus.classList.remove('error');
+    el.settingsStatus.textContent = 'Demo TV has been reset.';
+  });
+
+  el.settingsForm.addEventListener('submit', (e) => {
+    const value = el.apiInput.value.trim().replace(/\/+$/, '');
+    if (value) {
+      let u;
+      try { u = new URL(value); } catch (_) { u = null; }
+      const insecure = u && u.protocol === 'http:' && location.protocol === 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(u.hostname);
+      if (!u || !/^https?:$/.test(u.protocol) || insecure) {
+        e.preventDefault();
+        el.settingsStatus.classList.add('error');
+        el.settingsStatus.textContent = insecure
+          ? 'This page is served over HTTPS, so the API must use https:// too.'
+          : 'Enter a valid http(s) URL, or leave the field empty for the demo TV.';
+        return;
+      }
+    }
+    saveApi(value);
+    if (value) connect(value);
+    else startDemo();
+  });
+
+  // Keep focused/scrolled-to remote buttons clear of the sticky TV.
+  const tvWrap = document.querySelector('.tv-wrap');
+  const syncScrollPadding = () => {
+    document.documentElement.style.scrollPaddingTop = `${tvWrap.offsetHeight + 8}px`;
+  };
+  syncScrollPadding();
+  if (window.ResizeObserver) new ResizeObserver(syncScrollPadding).observe(tvWrap);
+  const syncStuck = () => tvWrap.classList.toggle('stuck', window.scrollY > 0 && tvWrap.getBoundingClientRect().top <= 0);
+  window.addEventListener('scroll', syncStuck, { passive: true });
+  syncStuck();
+
+  // ---------- Telegram Mini App integration ----------
+
+  if (tg) {
+    try {
+      tg.ready();
+      tg.expand();
+      if (initData) document.body.classList.add('in-telegram');
+      if (tg.setHeaderColor) tg.setHeaderColor('#0b0e14');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#0b0e14');
+      if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+    } catch (_) { /* older Telegram clients */ }
+  }
+
+  start();
+})();

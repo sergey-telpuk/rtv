@@ -21,4 +21,6 @@ USER rtv
 
 ENV TV_TOKEN_FILE=/data/.tv_token
 
+EXPOSE 8080
+
 ENTRYPOINT ["/app/rtv"]

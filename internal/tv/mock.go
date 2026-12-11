@@ -3,6 +3,7 @@ package tv
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync"
 )
 
@@ -10,13 +11,13 @@ var mockSources = []string{"TV", "HDMI 1", "HDMI 2", "USB"}
 
 // MockState holds a snapshot of the emulated TV state.
 type MockState struct {
-	PowerOn   bool
-	Volume    int
-	Muted     bool
-	Channel   int
-	Source    string
-	LastKey   Key
-	History   []Key
+	PowerOn bool
+	Volume  int
+	Muted   bool
+	Channel int
+	Source  string
+	LastKey Key
+	History []Key
 }
 
 // MockController emulates a Samsung TV in memory for tests and local development.
@@ -29,8 +30,11 @@ type MockController struct {
 	sourceIdx int
 	lastKey   Key
 	history   []Key
+	digits    []byte
 	closed    bool
 }
+
+const maxChannelDigits = 3
 
 // NewMockController creates a powered-on emulated TV with sensible defaults.
 func NewMockController() *MockController {
@@ -62,6 +66,22 @@ func (m *MockController) SendKey(ctx context.Context, key Key) error {
 
 	m.lastKey = key
 	m.history = append(m.history, key)
+
+	if !m.powerOn && key != KeyPower {
+		return nil
+	}
+
+	if digit, ok := DigitValue(key); ok {
+		if len(m.digits) >= maxChannelDigits {
+			m.digits = m.digits[:0]
+		}
+		m.digits = append(m.digits, byte('0'+digit))
+		if n, err := strconv.Atoi(string(m.digits)); err == nil && n >= 1 {
+			m.channel = n
+		}
+		return nil
+	}
+	m.digits = m.digits[:0]
 
 	switch key {
 	case KeyPower:

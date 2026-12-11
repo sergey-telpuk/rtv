@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0b0e14">
+  <meta name="color-scheme" content="dark">
+  <title>RTV — Samsung TV Remote</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+  <script src="https://telegram.org/js/telegram-web-app.js?56"></script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="icon.svg" alt="" width="28" height="28">
+        <div>
+          <div class="brand-name">RTV Remote</div>
+          <div class="brand-sub" id="modeLabel">Connecting…</div>
+        </div>
+      </div>
+      <button class="icon-btn" id="settingsBtn" type="button" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.07 7.07 0 0 0 .05-.94 7.07 7.07 0 0 0-.05-.94l2.03-1.58a.49.49 0 0 0 .12-.62l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54A.48.48 0 0 0 13.93 2h-3.86a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.71 8.47a.48.48 0 0 0 .12.62l2.03 1.58a7.3 7.3 0 0 0 0 1.88l-2.03 1.58a.49.49 0 0 0-.12.62l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.25.41.48.41h3.86c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.62l-2.03-1.58ZM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2Z"/></svg>
+      </button>
+    </header>
+
+    <section class="tv-wrap" aria-label="TV preview">
+      <div class="tv" id="tv" data-power="off">
+        <div class="tv-screen" id="screen">
+          <div class="screen-content">
+            <div class="channel-art" id="channelArt">
+              <div class="art-orb art-orb-a"></div>
+              <div class="art-orb art-orb-b"></div>
+              <div class="art-grid"></div>
+              <div class="art-title" id="artTitle">Channel 1</div>
+            </div>
+            <div class="source-art" id="sourceArt">
+              <svg viewBox="0 0 24 24" width="42" height="42" aria-hidden="true"><path fill="currentColor" d="M21 3H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5v2h8v-2h5a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm0 14H3V5h18v12Z"/></svg>
+              <div class="source-name" id="sourceName">HDMI 1</div>
+              <div class="source-hint">No signal</div>
+            </div>
+
+            <div class="osd osd-top">
+              <div class="osd-channel" id="osdChannel">
+                <span class="osd-ch-num" id="chNum">1</span>
+                <span class="osd-ch-label">CH</span>
+              </div>
+              <div class="osd-right">
+                <span class="osd-chip" id="sourceChip">TV</span>
+                <span class="osd-mute" id="muteIcon" title="Muted">
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63Zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06A6.99 6.99 0 0 1 19 12ZM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3ZM12 4 9.91 6.09 12 8.18V4Z"/></svg>
+                </span>
+              </div>
+            </div>
+
+            <div class="osd osd-bottom">
+              <svg class="vol-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.47 4.47 0 0 0 16.5 12Z"/></svg>
+              <div class="vol-bar"><div class="vol-fill" id="volFill"></div></div>
+              <span class="vol-num" id="volNum">20</span>
+            </div>
+          </div>
+
+          <div class="toast" id="toast" role="status" aria-live="polite"></div>
+          <div class="screen-message" id="screenMessage" hidden>
+            <div class="screen-message-title" id="screenMessageTitle"></div>
+            <div class="screen-message-text" id="screenMessageText"></div>
+          </div>
+          <div class="screen-glare"></div>
+        </div>
+        <div class="tv-chin">
+          <span class="tv-logo">SAMSUNG</span>
+          <span class="tv-led" id="led" title="Standby LED"></span>
+        </div>
+      </div>
+      <div class="tv-stand"><div class="tv-neck"></div><div class="tv-foot"></div></div>
+    </section>
+
+    <section class="remote" id="remote" aria-label="Remote control">
+      <div class="remote-row remote-top">
+        <button class="rbtn rbtn-power" data-key="KEY_POWER" aria-label="Power" title="Power (P)">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M13 3h-2v10h2V3Zm4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12a7 7 0 1 1-11.42-5.42L6.17 5.17A8.93 8.93 0 0 0 3 12a9 9 0 0 0 18 0 8.93 8.93 0 0 0-3.17-6.83Z"/></svg>
+        </button>
+        <div class="ir-window" aria-hidden="true"></div>
+        <button class="rbtn rbtn-pill" data-key="KEY_SOURCE" title="Source (S)">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M21 3H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5v2h8v-2h5a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm0 14H3V5h18v12Z"/></svg>
+          <span>Source</span>
+        </button>
+      </div>
+
+      <div class="numpad">
+        <button class="rbtn num" data-key="KEY_1">1</button>
+        <button class="rbtn num" data-key="KEY_2">2</button>
+        <button class="rbtn num" data-key="KEY_3">3</button>
+        <button class="rbtn num" data-key="KEY_4">4</button>
+        <button class="rbtn num" data-key="KEY_5">5</button>
+        <button class="rbtn num" data-key="KEY_6">6</button>
+        <button class="rbtn num" data-key="KEY_7">7</button>
+        <button class="rbtn num" data-key="KEY_8">8</button>
+        <button class="rbtn num" data-key="KEY_9">9</button>
+        <span></span>
+        <button class="rbtn num" data-key="KEY_0">0</button>
+        <span></span>
+      </div>
+
+      <div class="rockers">
+        <div class="rocker" aria-label="Volume">
+          <button class="rbtn rocker-btn" data-key="KEY_VOLUP" aria-label="Volume up" title="Volume + (+)">+</button>
+          <span class="rocker-label">VOL</span>
+          <button class="rbtn rocker-btn" data-key="KEY_VOLDOWN" aria-label="Volume down" title="Volume − (−)">−</button>
+        </div>
+        <button class="rbtn rbtn-mute" data-key="KEY_MUTE" aria-label="Mute" title="Mute (M)">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63Zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06A6.99 6.99 0 0 1 19 12ZM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3ZM12 4 9.91 6.09 12 8.18V4Z"/></svg>
+          <span>Mute</span>
+        </button>
+        <div class="rocker" aria-label="Channel">
+          <button class="rbtn rocker-btn" data-key="KEY_CHUP" aria-label="Channel up" title="Channel + (PageUp)">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>
+          </button>
+          <span class="rocker-label">CH</span>
+          <button class="rbtn rocker-btn" data-key="KEY_CHDOWN" aria-label="Channel down" title="Channel − (PageDown)">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="dpad" aria-label="Navigation">
+        <button class="rbtn dpad-btn dpad-up" data-key="KEY_UP" aria-label="Up" title="Up (↑)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg></button>
+        <button class="rbtn dpad-btn dpad-left" data-key="KEY_LEFT" aria-label="Left" title="Left (←)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M15.41 16.59 10.83 12l4.58-4.59L14 6l-6 6 6 6z"/></svg></button>
+        <button class="rbtn dpad-ok" data-key="KEY_ENTER" aria-label="OK" title="OK (Enter)">OK</button>
+        <button class="rbtn dpad-btn dpad-right" data-key="KEY_RIGHT" aria-label="Right" title="Right (→)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z"/></svg></button>
+        <button class="rbtn dpad-btn dpad-down" data-key="KEY_DOWN" aria-label="Down" title="Down (↓)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></button>
+      </div>
+
+      <div class="remote-row remote-bottom">
+        <button class="rbtn rbtn-round" data-key="KEY_RETURN" aria-label="Back" title="Back (Backspace)">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12.5 8c-2.65 0-5.05 1-6.9 2.6L2 7v9h9l-3.62-3.62A7.93 7.93 0 0 1 12.5 10.5c3.54 0 6.55 2.31 7.6 5.5l2.37-.78A10.53 10.53 0 0 0 12.5 8Z"/></svg>
+          <span>Back</span>
+        </button>
+        <button class="rbtn rbtn-round" data-key="KEY_HOME" aria-label="Home" title="Home (H)">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+          <span>Home</span>
+        </button>
+        <button class="rbtn rbtn-round" data-key="KEY_MENU" aria-label="Menu" title="Menu (Tab)">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 18h18v-2H3v2Zm0-5h18v-2H3v2Zm0-7v2h18V6H3Z"/></svg>
+          <span>Menu</span>
+        </button>
+      </div>
+
+      <div class="remote-brand">SAMSUNG</div>
+    </section>
+
+    <p class="hint" id="hint">Tip: on a keyboard use arrows, Enter, 0–9, +/−, M, P, S, H and Backspace.</p>
+  </div>
+
+  <dialog class="sheet" id="settings">
+    <form method="dialog" class="sheet-body" id="settingsForm">
+      <h2>Connection</h2>
+      <p class="sheet-text">Leave the API URL empty to use the built-in demo TV. Set it to your running <code>rtv</code> server (HTTPS, e.g. <code>https://tv.example.com</code>) to control the real TV through the Go API.</p>
+      <label class="field">
+        <span>API base URL</span>
+        <input type="url" id="apiInput" placeholder="https://your-rtv-server.example.com" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="sheet-status" id="settingsStatus"></div>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-ghost" id="resetDemoBtn">Reset demo TV</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-ghost" id="cancelSettingsBtn">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="saveSettingsBtn">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

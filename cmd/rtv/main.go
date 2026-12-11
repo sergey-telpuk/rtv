@@ -13,6 +13,7 @@ import (
 	"github.com/sergey-telpuk/rtv/internal/config"
 	"github.com/sergey-telpuk/rtv/internal/telegram"
 	"github.com/sergey-telpuk/rtv/internal/tv"
+	"github.com/sergey-telpuk/rtv/internal/webapi"
 )
 
 func main() {
@@ -26,11 +27,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	controller, err := newController(cfg)
+	rawController, err := newController(cfg)
 	if err != nil {
 		logger.Error("failed to initialize TV controller", "error", err)
 		os.Exit(1)
 	}
+	controller := tv.NewObservableController(rawController)
 	defer func() {
 		if closeErr := controller.Close(); closeErr != nil {
 			logger.Error("failed to close TV controller", "error", closeErr)
@@ -40,15 +42,42 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	tgClient := telegram.NewClient(cfg.TelegramToken)
-	tgBot := bot.New(tgClient, controller, cfg.AllowedUserIDs, logger)
-
-	if err := tgBot.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		logger.Error("bot stopped with error", "error", err)
-		os.Exit(1)
+	if cfg.WebDevMode {
+		logger.Warn("WEB_DEV_MODE is enabled: anyone who can reach the web UI port can control the TV")
 	}
 
-	logger.Info("bot stopped gracefully")
+	tgClient := telegram.NewClient(cfg.TelegramToken)
+	tgBot := bot.New(tgClient, controller, cfg.AllowedUserIDs, logger).WithWebAppURL(cfg.WebAppLaunchURL())
+
+	webServer := webapi.New(webapi.Config{
+		Addr:         fmt.Sprintf(":%d", cfg.WebPort),
+		BotToken:     cfg.TelegramToken,
+		AllowedUsers: cfg.AllowedUserIDs,
+		DevMode:      cfg.WebDevMode,
+		CORSOrigins:  cfg.WebCORSOrigins,
+	}, controller, logger)
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	errCh := make(chan error, 2)
+	go func() { errCh <- fmt.Errorf("bot: %w", tgBot.Run(runCtx)) }()
+	go func() { errCh <- fmt.Errorf("web UI: %w", webServer.Run(runCtx)) }()
+
+	exitCode := 0
+	for i := 0; i < 2; i++ {
+		if err := <-errCh; err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("component stopped with error", "error", err)
+			exitCode = 1
+		}
+		cancel()
+	}
+
+	if exitCode != 0 {
+		_ = controller.Close()
+		os.Exit(exitCode)
+	}
+	logger.Info("rtv stopped gracefully")
 }
 
 func newController(cfg *config.Config) (tv.Controller, error) {

@@ -21,7 +21,26 @@ const (
 	KeyReturn  Key = "KEY_RETURN"
 	KeyHome    Key = "KEY_HOME"
 	KeyMenu    Key = "KEY_MENU"
+	Key0       Key = "KEY_0"
+	Key1       Key = "KEY_1"
+	Key2       Key = "KEY_2"
+	Key3       Key = "KEY_3"
+	Key4       Key = "KEY_4"
+	Key5       Key = "KEY_5"
+	Key6       Key = "KEY_6"
+	Key7       Key = "KEY_7"
+	Key8       Key = "KEY_8"
+	Key9       Key = "KEY_9"
 )
+
+// DigitValue returns the numeric value of a number pad key.
+func DigitValue(k Key) (int, bool) {
+	s := string(k)
+	if len(s) == len("KEY_0") && s[:4] == "KEY_" && s[4] >= '0' && s[4] <= '9' {
+		return int(s[4] - '0'), true
+	}
+	return 0, false
+}
 
 var keyLabels = map[Key]string{
 	KeyPower:   "Power",
@@ -39,6 +58,16 @@ var keyLabels = map[Key]string{
 	KeyReturn:  "Back",
 	KeyHome:    "Home",
 	KeyMenu:    "Menu",
+	Key0:       "0",
+	Key1:       "1",
+	Key2:       "2",
+	Key3:       "3",
+	Key4:       "4",
+	Key5:       "5",
+	Key6:       "6",
+	Key7:       "7",
+	Key8:       "8",
+	Key9:       "9",
 }
 
 // ValidKey reports whether k is a supported remote control key.

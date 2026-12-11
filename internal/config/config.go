@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -12,6 +13,9 @@ const (
 	DriverSamsung       = "samsung"
 	DriverSamsungLegacy = "samsung_legacy"
 	DriverMock          = "mock"
+
+	DefaultWebAppURL  = "https://sergey-telpuk.github.io/rtv/"
+	DefaultCORSOrigin = "https://sergey-telpuk.github.io"
 )
 
 // Config holds application configuration loaded from environment variables.
@@ -26,6 +30,11 @@ type Config struct {
 	TVTokenFile    string
 	TVMAC          string
 	AllowedUserIDs map[int64]struct{}
+	WebPort        int
+	WebAppURL      string
+	PublicAPIURL   string
+	WebCORSOrigins []string
+	WebDevMode     bool
 }
 
 // LoadFromEnv loads configuration from the process environment.
@@ -100,6 +109,51 @@ func Load(getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 
+	webPort := 8080
+	if rawPort := strings.TrimSpace(getenv("WEB_PORT")); rawPort != "" {
+		parsed, err := strconv.Atoi(rawPort)
+		if err != nil || parsed <= 0 || parsed > 65535 {
+			return nil, fmt.Errorf("invalid WEB_PORT %q: must be 1..65535", rawPort)
+		}
+		webPort = parsed
+	}
+
+	webAppURL := strings.TrimSpace(getenv("WEBAPP_URL"))
+	switch strings.ToLower(webAppURL) {
+	case "":
+		webAppURL = DefaultWebAppURL
+	case "off", "none", "false", "disabled":
+		webAppURL = ""
+	default:
+		if !isHTTPSURL(webAppURL) {
+			return nil, fmt.Errorf("invalid WEBAPP_URL %q: Telegram Mini Apps require an absolute https:// URL", webAppURL)
+		}
+	}
+
+	publicAPIURL := strings.TrimRight(strings.TrimSpace(getenv("PUBLIC_API_URL")), "/")
+	if publicAPIURL != "" && !isHTTPSURL(publicAPIURL) {
+		return nil, fmt.Errorf("invalid PUBLIC_API_URL %q: must be an absolute https:// URL reachable from the Mini App", publicAPIURL)
+	}
+
+	corsOrigins := []string{DefaultCORSOrigin}
+	if raw := strings.TrimSpace(getenv("WEB_CORS_ORIGINS")); raw != "" {
+		corsOrigins = corsOrigins[:0]
+		for _, part := range strings.Split(raw, ",") {
+			if part = strings.TrimRight(strings.TrimSpace(part), "/"); part != "" {
+				corsOrigins = append(corsOrigins, part)
+			}
+		}
+	}
+
+	webDevMode := false
+	if raw := strings.TrimSpace(getenv("WEB_DEV_MODE")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid WEB_DEV_MODE %q: %w", raw, err)
+		}
+		webDevMode = parsed
+	}
+
 	return &Config{
 		TelegramToken:  token,
 		TVDriver:       driver,
@@ -111,7 +165,33 @@ func Load(getenv func(string) string) (*Config, error) {
 		TVTokenFile:    tokenFile,
 		TVMAC:          strings.TrimSpace(getenv("TV_MAC")),
 		AllowedUserIDs: allowedUsers,
+		WebPort:        webPort,
+		WebAppURL:      webAppURL,
+		PublicAPIURL:   publicAPIURL,
+		WebCORSOrigins: corsOrigins,
+		WebDevMode:     webDevMode,
 	}, nil
+}
+
+// WebAppLaunchURL returns the Mini App URL for the bot button, pointing the UI
+// at PUBLIC_API_URL via the "api" query parameter when it is configured.
+func (c *Config) WebAppLaunchURL() string {
+	if c.WebAppURL == "" || c.PublicAPIURL == "" {
+		return c.WebAppURL
+	}
+	u, err := url.Parse(c.WebAppURL)
+	if err != nil {
+		return c.WebAppURL
+	}
+	q := u.Query()
+	q.Set("api", c.PublicAPIURL)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func isHTTPSURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != ""
 }
 
 func parseAllowedUserIDs(raw string) (map[int64]struct{}, error) {

@@ -1,9 +1,12 @@
 # rtv — Telegram Bot for Samsung Smart TV Control
 
-A Go Telegram bot for controlling a Samsung Smart TV from Telegram using an interactive inline keyboard remote.
+A Go Telegram bot for controlling a Samsung Smart TV from Telegram using an interactive inline keyboard remote and a full-featured Telegram Mini App (web UI).
+
+**Live demo (built-in mock TV, no backend required):** https://sergey-telpuk.github.io/rtv/
 
 ## Features
 
+- **Web UI / Telegram Mini App**: a drawn TV preview (power, channel, volume bar, mute, input source, on-screen key toasts) above a realistic remote (power, volume, mute, channels, D-pad + OK, back, home, menu, source, number pad). Opens from the bot's **📱 Open Remote App** button, works in a normal browser, and is published to GitHub Pages with a built-in demo TV.
 - **Inline remote control keyboard**: Power, Source, Mute, Volume `+/-`, Channel `+/-`, directional arrows, `OK`, `Back`, `Home`, `Menu`.
 - **Bot commands**:
   - `/start` — welcome message and open remote;
@@ -66,8 +69,55 @@ Make sure the TV and the host running the bot are on the same local network.
 | `TV_TOKEN` | No | — | Pre-paired token (if unset, loaded from `TV_TOKEN_FILE`) |
 | `TV_TOKEN_FILE` | No | `.tv_token` | File path used to persist the pairing token |
 | `TV_MAC` | No | — | TV MAC address for Wake-on-LAN when pressing Power while TV is off |
+| `WEB_PORT` | No | `8080` | Port of the built-in HTTP server (web UI + JSON API) |
+| `WEBAPP_URL` | No | `https://sergey-telpuk.github.io/rtv/` | Public `https://` URL opened by the bot's **Open Remote App** button. Set `off` to hide the button |
+| `PUBLIC_API_URL` | No | — | Public `https://` URL of this app's HTTP server. When set, the button opens `WEBAPP_URL?api=<PUBLIC_API_URL>` so the Mini App controls the real TV instead of the demo |
+| `WEB_CORS_ORIGINS` | No | `https://sergey-telpuk.github.io` | Comma-separated browser origins allowed to call the API (`*` for any) |
+| `WEB_DEV_MODE` | No | `false` | Allow API calls without Telegram `initData` (plain browser access). **Anyone who can reach the port can control the TV** — use only on a trusted network |
 
 See [`.env.example`](.env.example) for a template.
+
+---
+
+## Web UI and Telegram Mini App
+
+The UI lives in [`web/`](web/) (plain HTML/CSS/JS, no build step). The same files are:
+
+- **embedded into the Go binary** (`go:embed`) and served at `http://<host>:WEB_PORT/`;
+- **published to GitHub Pages** at https://sergey-telpuk.github.io/rtv/ by [`.github/workflows/pages.yml`](.github/workflows/pages.yml) on every push to `main` that touches `web/`.
+
+How the UI picks its backend:
+
+1. `?api=<url>` query parameter, or the **API base URL** field in Settings (⚙, saved in `localStorage`) → talks to that `rtv` server;
+2. otherwise, if the page is served by the Go app itself → uses the same-origin API;
+3. otherwise (e.g. GitHub Pages) → runs a **built-in demo TV** entirely in the browser.
+
+### API
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/state` | Current state: `{"driver":"mock","live":true,"seq":3,"state":{"power":true,"volume":21,"muted":false,"channel":5,"source":"TV"}}`. `live` is `false` (and `state` is `null`) for real TV drivers, which cannot report state |
+| `POST` | `/api/key` | Send a key: body `{"key":"KEY_VOLUP"}`. Supported keys: `KEY_POWER`, `KEY_VOLUP`, `KEY_VOLDOWN`, `KEY_MUTE`, `KEY_CHUP`, `KEY_CHDOWN`, `KEY_SOURCE`, `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_ENTER`, `KEY_RETURN`, `KEY_HOME`, `KEY_MENU`, `KEY_0`…`KEY_9` |
+| `GET` | `/api/events` | Server-sent events stream (`event: state`) pushed after every key press — including presses from the bot's inline keyboard |
+| `GET` | `/healthz` | Liveness probe |
+
+**Authentication.** API requests must carry the Telegram Mini App `initData` in `Authorization: tma <initData>` (or `X-Telegram-Init-Data`). The server verifies the HMAC-SHA256 signature with `TELEGRAM_TOKEN` [as documented by Telegram](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app), rejects data older than 24 hours, and only accepts users from `ALLOWED_USER_IDS`. With `WEB_DEV_MODE=true`, requests without `initData` are allowed (requests that do carry `initData` are still verified).
+
+### Opening the Mini App from the bot
+
+By default `/start` and `/remote` show an **📱 Open Remote App** button pointing at the GitHub Pages UI, which runs the demo TV. To control your TV from the Mini App:
+
+1. Expose the Go app's HTTP server over HTTPS (a reverse proxy with a certificate, or a tunnel such as `cloudflared tunnel --url http://localhost:8080`).
+2. Set `PUBLIC_API_URL=https://<your-public-host>`. The button then opens `https://sergey-telpuk.github.io/rtv/?api=https://<your-public-host>`.
+3. Keep the Pages origin in `WEB_CORS_ORIGINS` (default). If you host the UI elsewhere, set `WEBAPP_URL` to that `https://` URL and add its origin to `WEB_CORS_ORIGINS`.
+
+Alternatively, point `WEBAPP_URL` straight at the Go app (`WEBAPP_URL=https://<your-public-host>/`) — the UI is then served same-origin and no CORS or `PUBLIC_API_URL` is needed.
+
+> Telegram only opens `https://` Mini App URLs, and web app buttons on inline keyboards work in private chats with the bot.
+
+### GitHub Pages setup
+
+The workflow tries to enable Pages automatically. If the first run fails at **Configure Pages**, enable it once in the repository: **Settings → Pages → Build and deployment → Source: GitHub Actions**, then re-run the workflow.
 
 ---
 
@@ -93,6 +143,8 @@ TV_DRIVER="mock" \
 go run ./cmd/rtv
 ```
 
+Then send `/start` to the bot and tap **📱 Open Remote App**, or open http://localhost:8080 in a browser. For browser access without Telegram, add `WEB_DEV_MODE=true`.
+
 ### With Docker
 
 ```bash
@@ -103,6 +155,7 @@ docker run -d --name rtv --restart unless-stopped \
   -e ALLOWED_USER_IDS="123456789" \
   -e TV_DRIVER="samsung" \
   -e TV_IP="192.168.1.50" \
+  -p 8080:8080 \
   -v rtv_data:/data \
   rtv
 ```
