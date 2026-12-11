@@ -1,5 +1,5 @@
 .env
 .tv_token
-rtv
+/rtv
 *.test
 coverage.out
