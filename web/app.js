@@ -55,7 +55,7 @@
 
   const $ = (id) => document.getElementById(id);
   const el = {
-    tv: $('tv'), modeLabel: $('modeLabel'), remote: $('remote'), toast: $('toast'),
+    tv: $('tv'), modeLabel: $('modeLabel'), remote: $('remote'), toast: $('toast'), banner: $('banner'),
     chNum: $('chNum'), osdChannel: $('osdChannel'), artTitle: $('artTitle'),
     sourceChip: $('sourceChip'), sourceName: $('sourceName'),
     volFill: $('volFill'), volNum: $('volNum'), osdBottom: document.querySelector('.osd-bottom'),
@@ -339,27 +339,49 @@
 
   function setRemoteEnabled(on) { el.remote.setAttribute('aria-disabled', on ? 'false' : 'true'); }
 
+  function hideToast() {
+    clearTimeout(toastTimer);
+    for (const node of [el.toast, el.banner]) node.classList.remove('show', 'has-action', 'dismissible', 'error');
+  }
+
+  // Errors go to a full-width banner outside the small TV screen so long messages are never clipped.
   function showToast(text, isError, action) {
-    el.toast.textContent = '';
-    el.toast.appendChild(document.createTextNode(text));
+    hideToast();
+    const host = isError ? el.banner : el.toast;
+    const box = document.createElement('div');
+    box.className = 'toast-box';
+    const msg = document.createElement('span');
+    msg.className = 'toast-text';
+    msg.textContent = text;
+    box.appendChild(msg);
     if (action && action.label && typeof action.onClick === 'function') {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'toast-link';
       btn.textContent = action.label;
       btn.addEventListener('click', () => {
-        el.toast.classList.remove('show', 'has-action');
+        hideToast();
         action.onClick();
       });
-      el.toast.appendChild(btn);
-      el.toast.classList.add('has-action');
-    } else {
-      el.toast.classList.remove('has-action');
+      box.appendChild(btn);
     }
-    el.toast.classList.toggle('error', !!isError);
-    el.toast.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.toast.classList.remove('show', 'has-action'), action ? 5500 : (isError ? 3200 : 1300));
+    if (isError) {
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'toast-close';
+      close.setAttribute('aria-label', 'Dismiss');
+      close.textContent = '\u00d7';
+      close.addEventListener('click', hideToast);
+      box.appendChild(close);
+    }
+    host.textContent = '';
+    host.appendChild(box);
+    host.classList.toggle('has-action', !!action);
+    host.classList.toggle('dismissible', !!isError);
+    host.classList.toggle('error', !!isError);
+    host.classList.add('show');
+    const readMs = Math.min(20000, 2500 + String(text).length * 70);
+    toastTimer = setTimeout(hideToast, isError || action ? Math.max(5500, readMs) : 1300);
   }
 
   function retrigger(node, cls) {
@@ -574,7 +596,7 @@
           currentTV.lastError = err.message || '';
           updateAppHeader(lastSnap || {});
           if (lastSnap) render(lastSnap);
-          showToast('TV did not accept the command', true, {
+          showToast(err.message || 'TV did not accept the command', true, {
             label: 'Re-pair',
             onClick: () => openTvSheet(false, needsPinTV() ? 'pin' : 'pair'),
           });
