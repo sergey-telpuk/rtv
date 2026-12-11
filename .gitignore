@@ -1,0 +1,5 @@
+.env
+.tv_token
+/rtv
+*.test
+coverage.out
