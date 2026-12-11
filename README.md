@@ -1,12 +1,16 @@
-# rtv — Telegram Bot for Samsung Smart TV Control
+# rtv — Samsung Smart TV remote: Android app and Telegram bot
 
-A Go Telegram bot for controlling a Samsung Smart TV from Telegram using an interactive inline keyboard remote and a full-featured Telegram Mini App (web UI).
+Control a Samsung Smart TV from an **Android app** (no accounts, no server) or from a **Telegram bot** with an inline keyboard remote and a web UI.
+
+**Android app:** download [`rtv-remote.apk`](https://github.com/sergey-telpuk/rtv/releases/latest/download/rtv-remote.apk) — see the [Russian install guide](#android-приложение-rtv-remote--установка).
 
 **Live demo (built-in mock TV, no backend required):** https://sergey-telpuk.github.io/rtv/
 
 **Android phone at home (Termux):** `pkg upgrade -y && pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/sergey-telpuk/rtv/main/scripts/termux-install.sh | bash` — see the [Russian setup guide](#установка-на-android-телефон-termux--инструкция-на-русском).
 
 ## Features
+
+- **Android remote app** (`android/`): finds the TV on Wi-Fi (SSDP and a subnet scan), pairs once, then works as a full remote with YouTube launch and search. No Telegram or server needed; the APK is built in GitHub Actions and attached to releases.
 
 - **Web remote**: a drawn TV preview (power, channel, volume bar, mute, input source, on-screen key toasts) above a realistic remote (power, volume, mute, channels, D-pad + OK, back, home, menu, source, number pad, YouTube, video search). Served by the bot itself on the home network — `/web` replies with a personal link. Optionally a Telegram Mini App (needs HTTPS), and published to GitHub Pages with a built-in demo TV.
 - **Runs on an Android phone** in Termux: static release binaries, a one-line installer, wake lock and autostart via Termux:Boot.
@@ -23,6 +27,44 @@ A Go Telegram bot for controlling a Samsung Smart TV from Telegram using an inte
   - `samsung` *(primary, default)* — Samsung Smart TV network driver using the Tizen WebSocket API (`wss://<ip>:8002` with automatic token pairing, or `ws://<ip>:8001`);
   - `samsung_legacy` — TCP remote protocol on port `55000` for older pre-Tizen Samsung Smart TVs (C/D/E/F series);
   - `mock` — in-memory TV emulator for local development and unit tests without hardware.
+
+---
+
+## Android-приложение RTV Remote — установка
+
+Обычное Android-приложение-пульт. Оно само находит телевизор Samsung в вашей Wi-Fi-сети и управляет им напрямую. Telegram, аккаунты, серверы и Termux не нужны.
+
+**Установка в 3 шага**
+
+1. На телефоне откройте ссылку [rtv-remote.apk](https://github.com/sergey-telpuk/rtv/releases/latest/download/rtv-remote.apk) и скачайте файл. Это [последний релиз](https://github.com/sergey-telpuk/rtv/releases/latest).
+2. Откройте скачанный файл. Android попросит разрешить установку из этого источника (браузера или «Файлов»): включите разрешение и нажмите «Установить».
+3. Включите телевизор и запустите **RTV Remote**. Приложение найдёт ТВ в сети: нажмите на него в списке. На экране телевизора появится запрос «RTV Remote»: выберите **«Разрешить»** пультом от телевизора. Это нужно сделать один раз.
+
+**Что умеет приложение**
+
+- Полный пульт:
+  - питание, громкость, Mute, каналы;
+  - цифры 0–9;
+  - стрелки и OK;
+  - Back, Home, Menu, Source.
+- Аппаратные кнопки громкости телефона управляют громкостью телевизора, пока приложение открыто.
+- Кнопка **YouTube** открывает приложение YouTube на телевизоре.
+- **Search**: поиск видео на YouTube, нажатие на результат запускает видео на ТВ. API-ключ не нужен.
+- Сменить телевизор можно через шестерёнку в правом верхнем углу. Если ТВ не нашёлся, введите его IP вручную: на ТВ «Настройки → Общие → Сеть → Состояние сети → Настройки IP».
+
+**Требования и ограничения**
+
+- Android 8.0 или новее. Телефон и телевизор должны быть в одной Wi-Fi-сети.
+- Поддерживаются Samsung Smart TV на Tizen (2016+). Модели 2010–2015 годов управляются кнопками, но запуск YouTube у них не работает.
+- Включить выключенный ТВ можно, только если на нём включено «Включение с мобильного» (Wake-on-LAN). Без этого кнопка питания только выключает ТВ.
+- Телевизор не сообщает своё состояние (громкость, канал), поэтому картинка ТВ в приложении — заглушка, а нажатия показываются уведомлениями.
+- Не все модели открывают конкретное видео по команде. Иногда открывается только главный экран YouTube.
+- Поиск без ключа работает через неофициальный API YouTube и может перестать работать при изменениях на стороне YouTube.
+- APK подписан открытым ключом из репозитория (`android/app/rtv-public.jks`). Благодаря этому новые версии ставятся поверх старых, но подпись не защищает от подделки. Скачивайте APK только со страницы релизов.
+
+**Как это устроено.** Приложение — это WebView с тем же веб-пультом, что у бота. Внутри APK лежит Go-программа `cmd/rtv-app`, собранная как `lib/<abi>/librtv.so` для arm64, armv7, x86 и x86_64. Она работает только на `127.0.0.1` с одноразовым ключом, ищет ТВ (SSDP плюс скан /24-подсети по портам 8001/8002/55000), сопрягается с ним и отправляет команды через тот же драйвер Samsung, что и бот. Пока Android не выгрузил приложение, Go-процесс продолжает работать в фоне, и пульт открывается сразу. Когда процесс приложения завершается, Go-программа тоже останавливается.
+
+**Сборка:** `cd android && gradle assembleRelease`. Нужны JDK 17+, Android SDK (platform 35), Gradle 8.10+ и Go в `PATH`. APK появится в `android/app/build/outputs/apk/release/`. В GitHub Actions APK собирается на каждый push (workflow «Android app»), а при теге `v*` прикладывается к релизу. Чтобы подписать своим закрытым ключом, задайте `RTV_KEYSTORE`, `RTV_KEYSTORE_PASSWORD`, `RTV_KEY_ALIAS` и `RTV_KEY_PASSWORD`.
 
 ---
 

@@ -1,4 +1,7 @@
-package main
+// Package hostcompat lets the static linux binaries run on Android (Termux or inside the Android
+// app). Android has no /etc/resolv.conf or /etc/ssl, so DNS and TLS roots are taken from the
+// environment, Termux or the Android system.
+package hostcompat
 
 import (
 	"bufio"
@@ -11,12 +14,10 @@ import (
 	"time"
 )
 
-// Release binaries are static linux builds, which also run on Android (Termux). Android has no
-// /etc/resolv.conf or /etc/ssl, so DNS and TLS roots are taken from Termux or the Android system.
-
 var fallbackNameservers = []string{"1.1.1.1:53", "8.8.8.8:53"}
 
-func configureHostCompat(logger *slog.Logger) {
+// Configure sets up CA certificates and DNS when the host lacks the usual Linux files.
+func Configure(logger *slog.Logger) {
 	configureCACerts(logger)
 	configureDNS(logger)
 }
@@ -43,18 +44,24 @@ func configureCACerts(logger *slog.Logger) {
 	}
 }
 
+// configureDNS prefers RTV_DNS (comma-separated IPs, passed by the Android app from the active
+// network), then /etc/resolv.conf, then Termux's resolv.conf, then public resolvers.
 func configureDNS(logger *slog.Logger) {
-	if len(nameservers("/etc/resolv.conf")) > 0 {
-		return
-	}
-	var servers []string
-	if prefix := os.Getenv("PREFIX"); prefix != "" {
-		servers = nameservers(filepath.Join(prefix, "etc", "resolv.conf"))
+	servers := parseServers(os.Getenv("RTV_DNS"))
+	if len(servers) == 0 {
+		if len(nameservers("/etc/resolv.conf")) > 0 {
+			return
+		}
+		if prefix := os.Getenv("PREFIX"); prefix != "" {
+			servers = nameservers(filepath.Join(prefix, "etc", "resolv.conf"))
+		}
 	}
 	if len(servers) == 0 {
 		servers = fallbackNameservers
+	} else {
+		servers = append(servers, fallbackNameservers...)
 	}
-	logger.Info("no /etc/resolv.conf, using DNS servers", "servers", servers)
+	logger.Info("using DNS servers", "servers", servers)
 	net.DefaultResolver = &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -70,6 +77,16 @@ func configureDNS(logger *slog.Logger) {
 			return nil, lastErr
 		},
 	}
+}
+
+func parseServers(list string) []string {
+	var out []string
+	for _, s := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' }) {
+		if ip := net.ParseIP(strings.Trim(s, "[]")); ip != nil {
+			out = append(out, net.JoinHostPort(ip.String(), "53"))
+		}
+	}
+	return out
 }
 
 func nameservers(path string) []string {

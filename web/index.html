@@ -197,6 +197,42 @@
     </div>
   </dialog>
 
+  <dialog class="sheet sheet-search" id="tvSheet">
+    <div class="sheet-body">
+      <div class="search-head">
+        <h2>Your TV</h2>
+        <button type="button" class="icon-btn" id="closeTvBtn" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </div>
+      <div class="tv-step" id="tvStepFind">
+        <p class="sheet-text">Turn the TV on and connect it to the same Wi-Fi as this phone, then tap it in the list.</p>
+        <div class="tv-search-row">
+          <div class="search-status" id="tvStatus"></div>
+          <button type="button" class="btn btn-ghost" id="tvRescanBtn">Search again</button>
+        </div>
+        <ul class="tv-list" id="tvList"></ul>
+        <form class="search-form" id="tvManualForm">
+          <input type="text" id="tvIpInput" inputmode="decimal" placeholder="Or enter the TV's IP address" autocomplete="off" spellcheck="false" maxlength="45">
+          <button type="submit" class="btn btn-primary">Connect</button>
+        </form>
+        <p class="sheet-text tv-ip-help">The IP is in the TV menu: Settings → General → Network → Network Status → IP Settings.</p>
+      </div>
+      <div class="tv-step" id="tvStepPair" hidden>
+        <div class="pair-art" aria-hidden="true">
+          <div class="pair-tv"><div class="pair-prompt"><span>Allow</span><span>Deny</span></div></div>
+        </div>
+        <h3 class="pair-title" id="pairTitle">Look at your TV</h3>
+        <p class="sheet-text pair-text" id="pairText">Choose <b>Allow</b> on the TV screen with the TV's own remote. You only need to do this once.</p>
+        <div class="sheet-actions">
+          <button type="button" class="btn btn-ghost" id="pairBackBtn">Choose another TV</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-primary" id="pairRetryBtn" hidden>Try again</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <dialog class="sheet" id="settings">
     <form method="dialog" class="sheet-body" id="settingsForm">
       <h2>Connection</h2>

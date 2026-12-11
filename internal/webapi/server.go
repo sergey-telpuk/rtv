@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sergey-telpuk/rtv/internal/discovery"
+	"github.com/sergey-telpuk/rtv/internal/remoteapp"
 	"github.com/sergey-telpuk/rtv/internal/tv"
 	"github.com/sergey-telpuk/rtv/internal/youtube"
 	webui "github.com/sergey-telpuk/rtv/web"
@@ -41,6 +43,17 @@ type Config struct {
 	YouTube youtube.Searcher
 	// CORSOrigins lists browser origins (e.g. the GitHub Pages UI) allowed to call the API; "*" allows any.
 	CORSOrigins []string
+	// Setup enables the Android app's TV discovery and pairing API (/api/tv…) and serves the UI
+	// without the Telegram script.
+	Setup TVSetup
+}
+
+// TVSetup finds, selects and pairs the TV in the Android remote app.
+type TVSetup interface {
+	Current() remoteapp.TVInfo
+	Discover(ctx context.Context) ([]discovery.Device, error)
+	Select(ctx context.Context, ip string) (remoteapp.TVInfo, error)
+	Pair(ctx context.Context) (remoteapp.TVInfo, error)
 }
 
 // Server serves the remote control web UI and its JSON API.
@@ -79,6 +92,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/app", s.requireAuth(s.handleApp))
 	mux.HandleFunc("GET /api/youtube/search", s.requireAuth(s.handleYouTubeSearch))
 	mux.HandleFunc("GET /api/events", s.requireAuth(s.handleEvents))
+	if s.cfg.Setup != nil {
+		index := appIndexHTML()
+		serveIndex := func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = w.Write(index)
+		}
+		mux.HandleFunc("GET /{$}", serveIndex)
+		mux.HandleFunc("GET /index.html", serveIndex)
+		mux.HandleFunc("GET /api/tv", s.requireAuth(s.handleTVInfo))
+		mux.HandleFunc("POST /api/tv/discover", s.requireAuth(s.handleTVDiscover))
+		mux.HandleFunc("POST /api/tv/select", s.requireAuth(s.handleTVSelect))
+		mux.HandleFunc("POST /api/tv/pair", s.requireAuth(s.handleTVPair))
+	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -119,10 +146,18 @@ func (s *Server) originAllowed(origin string) bool {
 	return false
 }
 
-// Run serves HTTP until ctx is cancelled.
+// Run listens on Config.Addr and serves HTTP until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) error {
+	ln, err := net.Listen("tcp", s.cfg.Addr)
+	if err != nil {
+		return err
+	}
+	return s.Serve(ctx, ln)
+}
+
+// Serve serves HTTP on ln until ctx is cancelled.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	srv := &http.Server{
-		Addr:              s.cfg.Addr,
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -131,8 +166,8 @@ func (s *Server) Run(ctx context.Context) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		s.logger.Info("starting web UI", "addr", s.cfg.Addr, "dev_mode", s.cfg.DevMode)
-		errCh <- srv.ListenAndServe()
+		s.logger.Info("starting web UI", "addr", ln.Addr().String(), "dev_mode", s.cfg.DevMode)
+		errCh <- srv.Serve(ln)
 	}()
 
 	select {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/sergey-telpuk/rtv/internal/bot"
 	"github.com/sergey-telpuk/rtv/internal/config"
+	"github.com/sergey-telpuk/rtv/internal/hostcompat"
 	"github.com/sergey-telpuk/rtv/internal/lan"
 	"github.com/sergey-telpuk/rtv/internal/telegram"
 	"github.com/sergey-telpuk/rtv/internal/tv"
@@ -25,7 +26,7 @@ func main() {
 		Level: slog.LevelInfo,
 	}))
 
-	configureHostCompat(logger)
+	hostcompat.Configure(logger)
 
 	cfg, err := config.LoadFromEnv()
 	if err != nil {

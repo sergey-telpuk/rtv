@@ -203,6 +203,15 @@ func (s *SamsungController) persistToken(token string) error {
 	return os.WriteFile(s.cfg.TokenFile, []byte(token+"\n"), 0o600)
 }
 
+// Pair connects to the TV so it shows its "Allow" prompt, and returns once the user accepted
+// (the pairing token is then saved to TokenFile). An already paired TV accepts right away.
+func (s *SamsungController) Pair(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeConnLocked()
+	return s.connectLocked(ctx)
+}
+
 func (s *SamsungController) SendKey(ctx context.Context, key Key) error {
 	if !ValidKey(key) {
 		return fmt.Errorf("unsupported key: %q", key)

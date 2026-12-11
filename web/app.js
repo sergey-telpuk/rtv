@@ -1,6 +1,22 @@
 (() => {
   'use strict';
 
+  if (!Element.prototype.replaceChildren) {
+    Element.prototype.replaceChildren = function replaceChildren(...nodes) {
+      this.textContent = '';
+      this.append(...nodes);
+    };
+  }
+
+  (() => {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'display:flex;flex-direction:column;row-gap:1px;position:absolute;visibility:hidden';
+    probe.append(document.createElement('div'), document.createElement('div'));
+    document.body.append(probe);
+    if (probe.scrollHeight !== 1) document.documentElement.classList.add('no-flex-gap');
+    probe.remove();
+  })();
+
   const KEY_LABELS = {
     KEY_POWER: 'Power', KEY_VOLUP: 'Volume +', KEY_VOLDOWN: 'Volume -', KEY_MUTE: 'Mute',
     KEY_CHUP: 'Channel +', KEY_CHDOWN: 'Channel -', KEY_SOURCE: 'Source',
@@ -51,6 +67,9 @@
     ytThumb: $('ytThumb'), ytTitle: $('ytTitle'),
     searchSheet: $('searchSheet'), searchForm: $('searchForm'), searchInput: $('searchInput'),
     searchSubmit: $('searchSubmit'), searchStatus: $('searchStatus'), searchResults: $('searchResults'),
+    tvSheet: $('tvSheet'), tvStepFind: $('tvStepFind'), tvStepPair: $('tvStepPair'), tvStatus: $('tvStatus'),
+    tvList: $('tvList'), tvRescanBtn: $('tvRescanBtn'), tvManualForm: $('tvManualForm'), tvIpInput: $('tvIpInput'),
+    closeTvBtn: $('closeTvBtn'), pairTitle: $('pairTitle'), pairText: $('pairText'), pairRetryBtn: $('pairRetryBtn'),
   };
   const APP_NAMES = { youtube: 'YouTube' };
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
@@ -190,6 +209,24 @@
       return Array.isArray(body.results) ? body.results : [];
     }
 
+    // TV discovery and pairing, served only by the Android app's backend.
+    tvInfo() { return this.request('api/tv', {}, false); }
+
+    async discover() {
+      const body = await this.request('api/tv/discover', { method: 'POST' }, false);
+      return Array.isArray(body.devices) ? body.devices : [];
+    }
+
+    selectTV(ip) {
+      return this.request('api/tv/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ip }),
+      }, false);
+    }
+
+    pair() { return this.request('api/tv/pair', { method: 'POST' }, false); }
+
     // Server-sent events read via fetch so the Telegram initData header can be sent.
     async stream(onEvent, onDisconnect) {
       while (!this.stopped) {
@@ -245,6 +282,15 @@
   let prev = null;
   let toastTimer = 0;
   let connectToken = 0;
+  let appMode = false;
+  let currentTV = null;
+
+  function tvName() { return (currentTV && currentTV.tv && currentTV.tv.name) || ''; }
+
+  function liveLabel(snap) {
+    if (appMode) return tvName() ? `Connected · ${tvName()}` : 'No TV selected';
+    return `Live · ${snap.driver} driver`;
+  }
 
   function setMode(state, text) {
     el.modeLabel.dataset.state = state;
@@ -275,13 +321,21 @@
     node.classList.add(cls);
   }
 
+  let lastSnap = null;
+
   function render(snap) {
+    lastSnap = snap;
     const s = snap.state;
     if (!snap.live || !s) {
       el.tv.dataset.power = 'on';
       el.tv.dataset.muted = 'false';
       el.tv.dataset.source = 'tv';
-      showMessage(`Connected to ${snap.driver} TV`, 'Live state is only available with the mock driver. Key presses are sent to your TV and shown here as notifications.');
+      if (appMode) {
+        if (tvName()) showMessage(tvName(), 'The TV does not report its state, so this picture stays still. Buttons go straight to your TV and show up here.');
+        else showMessage('No TV selected', 'Tap the gear icon to find your TV.');
+      } else {
+        showMessage(`Connected to ${snap.driver} TV`, 'Live state is only available with the mock driver. Key presses are sent to your TV and shown here as notifications.');
+      }
       return;
     }
     hideMessage();
@@ -358,15 +412,24 @@
       try {
         const snap = await api.state();
         if (token !== connectToken) return;
+        const setup = await api.tvInfo().catch(() => null);
+        if (token !== connectToken) return;
+        if (setup && typeof setup.configured === 'boolean') {
+          appMode = true;
+          currentTV = setup;
+          document.body.classList.add('in-app');
+        }
         apply(snap, true);
-        setMode('live', `Live · ${snap.driver} driver`);
+        setMode('live', liveLabel(snap));
         setRemoteEnabled(true);
+        if (appMode && !currentTV.configured) openTvSheet(true);
+        else if (appMode && !currentTV.paired) openTvSheet(true, true);
         api.stream((ev) => apply(ev, false), async () => {
           if (token !== connectToken) return;
           setMode('error', 'Reconnecting…');
           try {
             const s = await api.state();
-            if (token === connectToken) { apply(s, true); setMode('live', `Live · ${s.driver} driver`); }
+            if (token === connectToken) { apply(s, true); setMode('live', liveLabel(s)); }
           } catch (_) { /* next stream attempt retries */ }
         });
         return;
@@ -420,6 +483,8 @@
   async function start() {
     const params = new URLSearchParams(location.search);
     if (params.has('api')) saveApi((params.get('api') || '').trim());
+    // The Android app always serves its own API; a slow first response must not fall back to the demo.
+    if (document.body.classList.contains('in-app')) return connect('');
     const api = configuredApi();
     if (api) return connect(api);
     const staticHost = location.protocol === 'file:' || /\.github\.io$/i.test(location.hostname);
@@ -442,7 +507,9 @@
     try {
       apply(await api.press(key), false);
     } catch (err) {
-      if (api === backend) showToast(err.message || 'Request failed', true);
+      if (api !== backend) return;
+      showToast(err.message || 'Request failed', true);
+      if (appMode && currentTV && !currentTV.configured) openTvSheet(true);
     } finally {
       if (button) button.classList.remove('pending');
     }
@@ -469,7 +536,10 @@
   }
 
   function haptic() {
-    try { if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light'); } catch (_) { /* unsupported client */ }
+    try {
+      if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+      else if (window.RTVAndroid) window.RTVAndroid.haptic();
+    } catch (_) { /* unsupported client */ }
   }
 
   let repeatTimer = 0;
@@ -530,7 +600,7 @@
   };
 
   document.addEventListener('keydown', (e) => {
-    if (el.settings.open || el.searchSheet.open || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (el.settings.open || el.searchSheet.open || el.tvSheet.open || e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -641,9 +711,182 @@
   $('closeSearchBtn').addEventListener('click', () => el.searchSheet.close());
   el.searchSheet.addEventListener('click', (e) => { if (e.target === el.searchSheet) el.searchSheet.close(); });
 
+  // ---------- Android app: find, choose and pair the TV ----------
+
+  const TV_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M21 3H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5v2h8v-2h5a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm0 14H3V5h18v12Z"/></svg>';
+  let tvSheetRequired = false;
+  let discoverToken = 0;
+  let pairToken = 0;
+
+  function setTvStatus(text, isError, busy) {
+    el.tvStatus.textContent = text;
+    el.tvStatus.classList.toggle('error', !!isError);
+    el.tvStatus.classList.toggle('busy', !!busy);
+  }
+
+  function showTvStep(step) {
+    el.tvStepFind.hidden = step !== 'find';
+    el.tvStepPair.hidden = step !== 'pair';
+  }
+
+  function openTvSheet(required, pairNow) {
+    if (!backend) return;
+    tvSheetRequired = !!required;
+    el.closeTvBtn.hidden = tvSheetRequired;
+    if (!el.tvSheet.open) el.tvSheet.showModal();
+    if (pairNow) {
+      pairTV();
+      return;
+    }
+    showTvStep('find');
+    if (!el.tvList.children.length) discoverTVs();
+  }
+
+  function closeTvSheet() {
+    tvSheetRequired = false;
+    if (el.tvSheet.open) el.tvSheet.close();
+  }
+
+  function renderTVs(devices) {
+    const current = currentTV && currentTV.tv ? currentTV.tv.ip : '';
+    el.tvList.replaceChildren(...devices.map((d) => {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `tv-item${d.ip === current ? ' current' : ''}`;
+      const icon = document.createElement('span');
+      icon.className = 'tv-item-icon';
+      icon.innerHTML = TV_ICON;
+      const meta = document.createElement('span');
+      meta.className = 'tv-item-meta';
+      const name = document.createElement('div');
+      name.className = 'tv-item-name';
+      name.textContent = d.name || 'Samsung TV';
+      const sub = document.createElement('div');
+      sub.className = 'tv-item-sub';
+      sub.textContent = [d.model, d.ip].filter(Boolean).join(' · ');
+      meta.append(name, sub);
+      btn.append(icon, meta);
+      if (d.ip === current) {
+        const badge = document.createElement('span');
+        badge.className = 'tv-item-badge';
+        badge.textContent = 'Current';
+        btn.append(badge);
+      }
+      btn.addEventListener('click', () => chooseTV(d.ip, btn));
+      li.append(btn);
+      return li;
+    }));
+  }
+
+  async function discoverTVs() {
+    if (!backend) return;
+    const token = ++discoverToken;
+    el.tvRescanBtn.disabled = true;
+    setTvStatus('Searching your Wi-Fi for TVs…', false, true);
+    try {
+      const devices = await backend.discover();
+      if (token !== discoverToken) return;
+      renderTVs(devices);
+      setTvStatus(devices.length
+        ? `Found ${devices.length} TV${devices.length > 1 ? 's' : ''}. Tap yours.`
+        : 'No TV found. Check that the TV is on and on this Wi-Fi, or enter its IP below.', !devices.length);
+    } catch (err) {
+      if (token === discoverToken) setTvStatus(err.message || 'Search failed.', true);
+    } finally {
+      if (token === discoverToken) el.tvRescanBtn.disabled = false;
+    }
+  }
+
+  async function chooseTV(ip, button) {
+    if (!backend || !ip) return;
+    discoverToken++;
+    el.tvRescanBtn.disabled = false;
+    if (button) button.classList.add('pending');
+    setTvStatus(`Connecting to ${ip}…`, false, true);
+    try {
+      currentTV = await backend.selectTV(ip);
+      setMode('live', liveLabel({}));
+      if (lastSnap) render(lastSnap);
+      await pairTV();
+    } catch (err) {
+      setTvStatus(err.message || 'Cannot connect to this TV.', true);
+    } finally {
+      if (button) button.classList.remove('pending');
+    }
+  }
+
+  async function pairTV() {
+    const token = ++pairToken;
+    showTvStep('pair');
+    el.pairRetryBtn.hidden = true;
+    el.pairTitle.textContent = 'Look at your TV';
+    el.pairText.innerHTML = 'Choose <b>Allow</b> on the TV screen with the TV\'s own remote. You only need to do this once.';
+    try {
+      currentTV = await backend.pair();
+      if (token !== pairToken) return;
+      el.pairTitle.textContent = 'Paired';
+      el.pairText.textContent = `This phone now controls ${tvName() || 'your TV'}.`;
+      setMode('live', liveLabel({}));
+      if (lastSnap) render(lastSnap);
+      await sleep(900);
+      if (token !== pairToken) return;
+      closeTvSheet();
+      showToast(`Connected to ${tvName() || 'your TV'}`);
+    } catch (err) {
+      if (token !== pairToken) return;
+      el.pairTitle.textContent = 'Not paired yet';
+      el.pairText.textContent = err.message || 'The TV did not answer.';
+      el.pairRetryBtn.hidden = false;
+    }
+  }
+
+  el.tvRescanBtn.addEventListener('click', discoverTVs);
+  el.tvManualForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const ip = el.tvIpInput.value.trim();
+    if (!/^[0-9a-fA-F.:]+$/.test(ip)) {
+      setTvStatus('Enter an IP address like 192.168.1.20.', true);
+      return;
+    }
+    chooseTV(ip, null);
+  });
+  el.pairRetryBtn.addEventListener('click', pairTV);
+  $('pairBackBtn').addEventListener('click', () => {
+    pairToken++;
+    showTvStep('find');
+    setTvStatus('');
+    if (!el.tvList.children.length) discoverTVs();
+  });
+  el.closeTvBtn.addEventListener('click', closeTvSheet);
+  el.tvSheet.addEventListener('cancel', (e) => { if (tvSheetRequired) e.preventDefault(); });
+  el.tvSheet.addEventListener('click', (e) => { if (e.target === el.tvSheet && !tvSheetRequired) closeTvSheet(); });
+
+  // Hooks for the Android app: hardware volume keys and the system Back button.
+  window.rtvPress = (key) => {
+    if (el.tvSheet.open || el.searchSheet.open) return false;
+    const btn = el.remote.querySelector(`[data-key="${key}"]`);
+    if (btn) {
+      btn.classList.add('pressed');
+      setTimeout(() => btn.classList.remove('pressed'), 120);
+    }
+    press(key, btn);
+    return true;
+  };
+  window.rtvBack = () => {
+    if (el.searchSheet.open) { el.searchSheet.close(); return true; }
+    if (el.tvSheet.open && !tvSheetRequired) { closeTvSheet(); return true; }
+    if (el.settings.open) { el.settings.close(); return true; }
+    return false;
+  };
+
   // ---------- Settings ----------
 
   $('settingsBtn').addEventListener('click', () => {
+    if (appMode) {
+      openTvSheet(false);
+      return;
+    }
     el.apiInput.value = configuredApi();
     el.settingsStatus.textContent = mode === 'demo'
       ? 'Currently using the built-in demo TV.'

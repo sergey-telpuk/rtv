@@ -92,6 +92,23 @@ func (l *SamsungLegacyController) SendKey(ctx context.Context, key Key) error {
 	return nil
 }
 
+// Pair sends the remote's auth packet, which makes the TV ask for permission the first time.
+// The legacy protocol has no reliable answer, so success only means the TV took the packet.
+func (l *SamsungLegacyController) Pair(ctx context.Context) error {
+	dialer := &net.Dialer{Timeout: l.cfg.Timeout}
+	addr := net.JoinHostPort(l.cfg.Host, fmt.Sprintf("%d", l.cfg.Port))
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return fmt.Errorf("connect to legacy samsung tv at %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(l.cfg.Timeout))
+	if _, err := conn.Write(buildLegacyAuthPacket(l.cfg.LocalIP, l.cfg.MAC, l.cfg.AppName)); err != nil {
+		return fmt.Errorf("write legacy auth packet: %w", err)
+	}
+	return nil
+}
+
 // LaunchApp is not available on the legacy port 55000 protocol, which only carries key codes.
 func (l *SamsungLegacyController) LaunchApp(ctx context.Context, app App, opts LaunchOptions) error {
 	return fmt.Errorf("%w (samsung_legacy only sends key codes)", ErrAppLaunchUnsupported)
