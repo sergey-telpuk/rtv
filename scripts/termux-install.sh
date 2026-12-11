@@ -35,7 +35,11 @@ ask() {
 
 say "Installing packages"
 if command -v pkg >/dev/null 2>&1; then
-  pkg install -y curl ca-certificates procps termux-tools >/dev/null
+  # A partial upgrade leaves curl and openssl out of sync ("cannot locate symbol SSL_set_quic_tls_early_data_enabled"),
+  # so upgrade everything first. stdin is redirected so pkg cannot swallow the script when it is piped into bash.
+  export DEBIAN_FRONTEND=noninteractive
+  pkg upgrade -y -o Dpkg::Options::=--force-confold </dev/null
+  pkg install -y curl ca-certificates procps termux-tools </dev/null >/dev/null
 fi
 
 case "${RTV_ARCH:-$(uname -m)}" in

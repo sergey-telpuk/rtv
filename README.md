@@ -4,7 +4,7 @@ A Go Telegram bot for controlling a Samsung Smart TV from Telegram using an inte
 
 **Live demo (built-in mock TV, no backend required):** https://sergey-telpuk.github.io/rtv/
 
-**Android phone at home (Termux):** `pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/sergey-telpuk/rtv/main/scripts/termux-install.sh | bash` — see the [Russian setup guide](#установка-на-android-телефон-termux--инструкция-на-русском).
+**Android phone at home (Termux):** `pkg upgrade -y && pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/sergey-telpuk/rtv/main/scripts/termux-install.sh | bash` — see the [Russian setup guide](#установка-на-android-телефон-termux--инструкция-на-русском).
 
 ## Features
 
@@ -45,7 +45,7 @@ A Go Telegram bot for controlling a Samsung Smart TV from Telegram using an inte
 5. **Установка.** В Termux вставьте одну строку:
 
    ```bash
-   pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/sergey-telpuk/rtv/main/scripts/termux-install.sh | bash
+   pkg upgrade -y && pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/sergey-telpuk/rtv/main/scripts/termux-install.sh | bash
    ```
 
    Скрипт спросит токен бота, ваш ID и IP телевизора, проверит, что ТВ отвечает, скачает бинарник из [последнего релиза](https://github.com/sergey-telpuk/rtv/releases/latest), запустит бота, включит `termux-wake-lock` и автозапуск через Termux:Boot.
