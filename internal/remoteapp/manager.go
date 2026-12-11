@@ -283,12 +283,20 @@ func (m *Manager) Diagnose(ctx context.Context, ip string) (diagnose.Report, err
 	var saved *diagnose.Saved
 	if m.device != nil && (ip == "" || ip == m.device.IP) {
 		ip = m.device.IP
-		saved = &diagnose.Saved{Name: m.device.Name, Driver: m.device.Driver, LastPair: m.lastPair}
+		saved = &diagnose.Saved{
+			Name:       m.device.Name,
+			Driver:     m.device.Driver,
+			DIALAppURL: m.device.DIALURL,
+			LastPair:   m.lastPair,
+		}
 		switch m.device.Driver {
 		case discovery.DriverSamsungEncrypted:
 			saved.Endpoint = "http:8080 + sio:8000"
 		case discovery.DriverSamsungLegacy:
 			saved.Endpoint = "tcp:55000"
+			if lc, ok := m.driver.(*tv.SamsungLegacyController); ok {
+				saved.LastLegacyHandshake = lc.LastHandshake()
+			}
 		default:
 			saved.Endpoint = "ws:8001"
 			if m.device.UseTLS {
@@ -313,7 +321,12 @@ func (m *Manager) use(d discovery.Device) error {
 	)
 	switch d.Driver {
 	case discovery.DriverSamsungLegacy:
-		cfg := tv.SamsungLegacyConfig{Host: d.IP, AppName: AppName}
+		cfg := tv.SamsungLegacyConfig{
+			Host:        d.IP,
+			AppName:     AppName,
+			DIALAppURL:  d.DIALURL,
+			PairTimeout: 45 * time.Second,
+		}
 		if local, lerr := lan.Address(net.JoinHostPort(d.IP, "55000")); lerr == nil {
 			cfg.LocalIP = local.String()
 		}

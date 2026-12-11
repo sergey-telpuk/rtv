@@ -2,12 +2,16 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -21,7 +25,7 @@ import (
 const (
 	// DriverSamsung is a Tizen TV (2016+) controlled over WebSocket.
 	DriverSamsung = "samsung"
-	// DriverSamsungLegacy is a 2010–2015 TV controlled over TCP port 55000.
+	// DriverSamsungLegacy is a 2010–2015 pre-Tizen/Orsay TV controlled over TCP port 55000.
 	DriverSamsungLegacy = "samsung_legacy"
 	// DriverSamsungEncrypted is a 2014–2015 (H/J) TV controlled via HTTP PIN pairing (8080) and encrypted socket.io (8000).
 	DriverSamsungEncrypted = "samsung_encrypted"
@@ -33,6 +37,9 @@ const (
 	legacyPort           = 55000
 
 	probeDialTimeout = 2 * time.Second
+	upnpDialTimeout  = 600 * time.Millisecond
+	upnpHTTPTimeout  = 2 * time.Second
+	maxXMLBytes      = 64 << 10
 
 	ssdpAddr        = "239.255.255.250:1900"
 	ssdpWait        = 2500 * time.Millisecond
@@ -40,6 +47,26 @@ const (
 	scanWorkers     = 96
 	infoTimeout     = 3 * time.Second
 )
+
+// UPnPInfo holds fields parsed from a TV's UPnP device description XML.
+type UPnPInfo struct {
+	URL          string `json:"url,omitempty"`
+	FriendlyName string `json:"friendlyName,omitempty"`
+	ModelName    string `json:"modelName,omitempty"`
+	ModelNumber  string `json:"modelNumber,omitempty"`
+	Manufacturer string `json:"manufacturer,omitempty"`
+}
+
+// DIALInfo describes the TV's DIAL Application-URL and YouTube app probe result.
+type DIALInfo struct {
+	DescriptionURL    string `json:"descriptionUrl,omitempty"`
+	ApplicationURL    string `json:"applicationUrl,omitempty"`
+	YouTubeURL        string `json:"youtubeUrl,omitempty"`
+	YouTubeStatus     string `json:"youtubeStatus,omitempty"`
+	YouTubeStatusCode int    `json:"youtubeStatusCode,omitempty"`
+	YouTubeState      string `json:"youtubeState,omitempty"`
+	YouTubeError      string `json:"youtubeError,omitempty"`
+}
 
 // Device is a TV found on the network.
 type Device struct {
@@ -60,6 +87,39 @@ type Device struct {
 	Note string `json:"note,omitempty"`
 }
 
+var (
+	ssdpCacheMu sync.RWMutex
+	ssdpCache   = map[string][]string{}
+)
+
+// CachedSSDPLocations returns any SSDP LOCATION URLs recently observed for ip.
+func CachedSSDPLocations(ip string) []string {
+	ssdpCacheMu.RLock()
+	defer ssdpCacheMu.RUnlock()
+	locs := ssdpCache[ip]
+	if len(locs) == 0 {
+		return nil
+	}
+	out := make([]string, len(locs))
+	copy(out, locs)
+	return out
+}
+
+func rememberSSDPLocations(ip string, locs []string) {
+	if len(locs) == 0 {
+		return
+	}
+	ssdpCacheMu.Lock()
+	defer ssdpCacheMu.Unlock()
+	merged := append([]string(nil), ssdpCache[ip]...)
+	for _, u := range locs {
+		if !containsString(merged, u) {
+			merged = append(merged, u)
+		}
+	}
+	ssdpCache[ip] = merged
+}
+
 // Discover returns the Samsung TVs that answer SSDP or have a remote control port open in the
 // local /24 network, sorted by IP.
 func Discover(ctx context.Context) ([]Device, error) {
@@ -69,25 +129,32 @@ func Discover(ctx context.Context) ([]Device, error) {
 	}
 
 	candidates := make(map[string]struct{})
+	ssdpLocs := make(map[string][]string)
 	var mu sync.Mutex
-	add := func(ip string) {
+	add := func(ip string, locs []string) {
 		mu.Lock()
 		candidates[ip] = struct{}{}
+		for _, u := range locs {
+			if !containsString(ssdpLocs[ip], u) {
+				ssdpLocs[ip] = append(ssdpLocs[ip], u)
+			}
+		}
 		mu.Unlock()
+		rememberSSDPLocations(ip, locs)
 	}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		for _, ip := range ssdpSearch(ctx) {
-			add(ip)
+		for ip, locs := range ssdpSearch(ctx) {
+			add(ip, locs)
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		for _, ip := range scanSubnet(ctx, local) {
-			add(ip)
+			add(ip, nil)
 		}
 	}()
 	wg.Wait()
@@ -102,14 +169,14 @@ func Discover(ctx context.Context) ([]Device, error) {
 			continue
 		}
 		pwg.Add(1)
-		go func(ip string) {
+		go func(ip string, locs []string) {
 			defer pwg.Done()
-			if d, err := Probe(ctx, ip); err == nil {
+			if d, err := probeWithLocations(ctx, ip, locs); err == nil {
 				dmu.Lock()
 				devices = append(devices, d)
 				dmu.Unlock()
 			}
-		}(ip)
+		}(ip, ssdpLocs[ip])
 	}
 	pwg.Wait()
 
@@ -125,6 +192,10 @@ func Discover(ctx context.Context) ([]Device, error) {
 
 // Probe checks whether ip is a Samsung TV and how to control it.
 func Probe(ctx context.Context, ip string) (Device, error) {
+	return probeWithLocations(ctx, ip, nil)
+}
+
+func probeWithLocations(ctx context.Context, ip string, locs []string) (Device, error) {
 	parsed := net.ParseIP(strings.TrimSpace(ip))
 	if parsed == nil {
 		return Device{}, fmt.Errorf("%q is not an IP address", ip)
@@ -137,12 +208,7 @@ func Probe(ctx context.Context, ip string) (Device, error) {
 	// Prefer 2014–2015 H/J encrypted PIN pairing when port 8000 and 8080 pairing endpoints respond.
 	// Checked before /api/v2/ and legacy 55000 because some J-series TVs also answer /api/v2/ or 55000.
 	if isEncryptedTV(ctx, ip) {
-		return Device{
-			IP:     ip,
-			Name:   "Samsung TV (2014–2015 PIN)",
-			Driver: DriverSamsungEncrypted,
-			Year:   2014,
-		}, nil
+		return encryptedDevice(ctx, ip, locs), nil
 	}
 	info, secure, err := tizenInfo(ctx, ip)
 	if err == nil {
@@ -160,9 +226,59 @@ func Probe(ctx context.Context, ip string) (Device, error) {
 		return d, nil
 	}
 	if portOpenWithin(ctx, ip, legacyPort, probeDialTimeout) {
-		return Device{IP: ip, Name: "Samsung TV (2010–2015)", Driver: DriverSamsungLegacy}, nil
+		return legacyDevice(ctx, ip, locs), nil
 	}
 	return Device{}, fmt.Errorf("No Samsung TV answers at %s (remote-control ports 8001, 8002, 8080/8000 and 55000 are closed or blocked)", ip)
+}
+
+func legacyDevice(ctx context.Context, ip string, locs []string) Device {
+	upnp, dial := ProbeUPnPAndDIAL(ctx, ip, locs)
+	model := strings.TrimSpace(upnp.ModelName)
+	if model == "" {
+		model = strings.TrimSpace(upnp.ModelNumber)
+	}
+	name := strings.TrimSpace(upnp.FriendlyName)
+	if name == "" {
+		name = model
+	}
+	if name == "" {
+		name = "Samsung TV (2010–2015)"
+	}
+	return Device{
+		IP:      ip,
+		Name:    name,
+		Model:   model,
+		Driver:  DriverSamsungLegacy,
+		Year:    ModelYear(model, ""),
+		DIALURL: dial.ApplicationURL,
+	}
+}
+
+func encryptedDevice(ctx context.Context, ip string, locs []string) Device {
+	upnp, dial := ProbeUPnPAndDIAL(ctx, ip, locs)
+	model := strings.TrimSpace(upnp.ModelName)
+	if model == "" {
+		model = strings.TrimSpace(upnp.ModelNumber)
+	}
+	name := strings.TrimSpace(upnp.FriendlyName)
+	if name == "" {
+		name = model
+	}
+	if name == "" {
+		name = "Samsung TV (2014–2015 PIN)"
+	}
+	year := ModelYear(model, "")
+	if year == 0 {
+		year = 2014
+	}
+	return Device{
+		IP:      ip,
+		Name:    name,
+		Model:   model,
+		Driver:  DriverSamsungEncrypted,
+		Year:    year,
+		DIALURL: dial.ApplicationURL,
+	}
 }
 
 // ProbeDriver probes ip forcing a specific driver (e.g. DriverSamsungLegacy as fallback).
@@ -183,15 +299,230 @@ func ProbeDriver(ctx context.Context, ip, driver string) (Device, error) {
 		if !portOpenWithin(ctx, ip, legacyPort, probeDialTimeout) {
 			return Device{}, fmt.Errorf("Legacy remote port %d is not open at %s", legacyPort, ip)
 		}
-		return Device{IP: ip, Name: "Samsung TV (Legacy)", Driver: DriverSamsungLegacy}, nil
+		return legacyDevice(ctx, ip, nil), nil
 	case DriverSamsungEncrypted:
 		if !isEncryptedTV(ctx, ip) {
 			return Device{}, fmt.Errorf("Encrypted PIN pairing ports (8080/8000) did not answer at %s", ip)
 		}
-		return Device{IP: ip, Name: "Samsung TV (2014–2015 PIN)", Driver: DriverSamsungEncrypted, Year: 2014}, nil
+		return encryptedDevice(ctx, ip, nil), nil
 	default:
 		return Probe(ctx, ip)
 	}
+}
+
+// ProbeUPnPAndDIAL fetches UPnP device description XML (friendlyName, modelName, modelNumber,
+// manufacturer) and the DIAL Application-URL header from SSDP LOCATIONs or well-known legacy ports.
+func ProbeUPnPAndDIAL(ctx context.Context, ip string, extraLocations []string) (UPnPInfo, DIALInfo) {
+	var (
+		upnp UPnPInfo
+		dial DIALInfo
+	)
+
+	var urls []string
+	addURL := func(u string) {
+		u = strings.TrimSpace(u)
+		if u != "" && !containsString(urls, u) {
+			urls = append(urls, u)
+		}
+	}
+	for _, u := range extraLocations {
+		addURL(u)
+	}
+	for _, u := range CachedSSDPLocations(ip) {
+		addURL(u)
+	}
+
+	// Probe which description ports are open in parallel before issuing HTTP requests.
+	knownPorts := []struct {
+		port  int
+		paths []string
+	}{
+		{7676, []string{"/smp_2_", "/smp_4_", "/smp_6_", "/smp_7_", "/smp_8_", "/smp_10_", "/smp_14_", "/smp_15_", "/rcr/", "/rcr/RemoteControlReceiver.xml", "/dial/dd.xml", "/"}},
+		{52235, []string{"/dmr/SamsungMRDesc.xml", "/MainTVServer2/MainTVServer2.xml", "/rcr/RemoteControlReceiver.xml", "/dial/dd.xml", "/"}},
+		{8080, []string{"/dd.xml", "/dial/dd.xml", "/ws/app/dial/dd.xml", "/description.xml", "/"}},
+		{80, []string{"/dd.xml", "/dial/dd.xml"}},
+	}
+	open := make([]bool, len(knownPorts))
+	var wg sync.WaitGroup
+	for i, kp := range knownPorts {
+		wg.Add(1)
+		go func(i, port int) {
+			defer wg.Done()
+			open[i] = portOpenWithin(ctx, ip, port, upnpDialTimeout)
+		}(i, kp.port)
+	}
+	wg.Wait()
+
+	for i, kp := range knownPorts {
+		if !open[i] {
+			continue
+		}
+		base := fmt.Sprintf("http://%s", net.JoinHostPort(ip, fmt.Sprint(kp.port)))
+		for _, p := range kp.paths {
+			addURL(base + p)
+		}
+	}
+
+	client := &http.Client{Timeout: upnpHTTPTimeout}
+	for _, u := range urls {
+		if ctx.Err() != nil {
+			break
+		}
+		if upnp.FriendlyName != "" && upnp.ModelName != "" && upnp.Manufacturer != "" && dial.ApplicationURL != "" {
+			break
+		}
+		gotUPnP, appURL := fetchDescriptionURL(ctx, client, u)
+		if appURL != "" && dial.ApplicationURL == "" {
+			dial.ApplicationURL = appURL
+			dial.DescriptionURL = u
+		}
+		if gotUPnP.FriendlyName != "" || gotUPnP.ModelName != "" || gotUPnP.ModelNumber != "" || gotUPnP.Manufacturer != "" {
+			if upnp.URL == "" {
+				upnp.URL = u
+			}
+			if upnp.FriendlyName == "" {
+				upnp.FriendlyName = gotUPnP.FriendlyName
+			}
+			if upnp.ModelName == "" {
+				upnp.ModelName = gotUPnP.ModelName
+			}
+			if upnp.ModelNumber == "" {
+				upnp.ModelNumber = gotUPnP.ModelNumber
+			}
+			if upnp.Manufacturer == "" {
+				upnp.Manufacturer = gotUPnP.Manufacturer
+			}
+		}
+	}
+	return upnp, dial
+}
+
+func fetchDescriptionURL(ctx context.Context, client *http.Client, rawURL string) (UPnPInfo, string) {
+	reqCtx, cancel := context.WithTimeout(ctx, upnpHTTPTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return UPnPInfo{}, ""
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return UPnPInfo{}, ""
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	appURL := resolveApplicationURL(rawURL, resp.Header.Get("Application-URL"))
+	if resp.StatusCode != http.StatusOK {
+		return UPnPInfo{}, appURL
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxXMLBytes))
+	if err != nil || len(body) == 0 {
+		return UPnPInfo{}, appURL
+	}
+	return parseUPnPXML(body), appURL
+}
+
+func resolveApplicationURL(baseURL, appURL string) string {
+	appURL = strings.TrimSpace(appURL)
+	if appURL == "" {
+		return ""
+	}
+	parsed, err := url.Parse(appURL)
+	if err != nil {
+		return appURL
+	}
+	if parsed.IsAbs() {
+		return parsed.String()
+	}
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return appURL
+	}
+	return base.ResolveReference(parsed).String()
+}
+
+type upnpRootXML struct {
+	Device struct {
+		FriendlyName string `xml:"friendlyName"`
+		ModelName    string `xml:"modelName"`
+		ModelNumber  string `xml:"modelNumber"`
+		Manufacturer string `xml:"manufacturer"`
+	} `xml:"device"`
+}
+
+func parseUPnPXML(data []byte) UPnPInfo {
+	var root upnpRootXML
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	dec.Strict = false
+	if err := dec.Decode(&root); err != nil {
+		return UPnPInfo{}
+	}
+	return UPnPInfo{
+		FriendlyName: strings.TrimSpace(root.Device.FriendlyName),
+		ModelName:    strings.TrimSpace(root.Device.ModelName),
+		ModelNumber:  strings.TrimSpace(root.Device.ModelNumber),
+		Manufacturer: strings.TrimSpace(root.Device.Manufacturer),
+	}
+}
+
+type dialServiceXML struct {
+	Name  string `xml:"name"`
+	State string `xml:"state"`
+}
+
+// CheckDIALYouTube issues GET <Application-URL>/YouTube (falling back to port 80 and 8080)
+// and returns the HTTP status and DIAL state for diagnostics.
+func CheckDIALYouTube(ctx context.Context, ip, appURL string) DIALInfo {
+	info := DIALInfo{ApplicationURL: strings.TrimSpace(appURL)}
+	var candidates []string
+	add := func(u string) {
+		if u != "" && !containsString(candidates, u) {
+			candidates = append(candidates, u)
+		}
+	}
+	if trimmed := strings.TrimRight(info.ApplicationURL, "/"); trimmed != "" {
+		add(trimmed + "/YouTube")
+	}
+	add(fmt.Sprintf("http://%s/ws/app/YouTube", net.JoinHostPort(ip, "80")))
+	add(fmt.Sprintf("http://%s/ws/apps/YouTube", net.JoinHostPort(ip, "8080")))
+
+	client := &http.Client{Timeout: upnpHTTPTimeout}
+	var lastErr string
+	for _, u := range candidates {
+		reqCtx, cancel := context.WithTimeout(ctx, upnpHTTPTimeout)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u, nil)
+		if err != nil {
+			cancel()
+			lastErr = err.Error()
+			continue
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			lastErr = err.Error()
+			continue
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+		_ = resp.Body.Close()
+		cancel()
+
+		info.YouTubeURL = u
+		info.YouTubeStatus = resp.Status
+		info.YouTubeStatusCode = resp.StatusCode
+		if resp.StatusCode == http.StatusOK && len(body) > 0 {
+			var svc dialServiceXML
+			dec := xml.NewDecoder(bytes.NewReader(body))
+			dec.Strict = false
+			if dec.Decode(&svc) == nil {
+				info.YouTubeState = strings.TrimSpace(svc.State)
+			}
+		}
+		return info
+	}
+	if len(candidates) > 0 {
+		info.YouTubeURL = candidates[0]
+	}
+	info.YouTubeError = lastErr
+	return info
 }
 
 // isEncryptedTV reports whether ip responds on the 2014–2015 Samsung H/J pairing endpoints
@@ -391,9 +722,9 @@ func scanSubnet(ctx context.Context, local net.IP) []string {
 	return found
 }
 
-// ssdpSearch multicasts an M-SEARCH for Samsung remote control receivers and collects the
-// addresses that answer.
-func ssdpSearch(ctx context.Context) []string {
+// ssdpSearch multicasts M-SEARCH for Samsung RemoteControlReceiver and DIAL and returns
+// the discovered TV IP addresses mapped to their SSDP LOCATION URLs.
+func ssdpSearch(ctx context.Context) map[string][]string {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{})
 	if err != nil {
 		return nil
@@ -403,7 +734,12 @@ func ssdpSearch(ctx context.Context) []string {
 	if err != nil {
 		return nil
 	}
-	for _, st := range []string{"urn:samsung.com:device:RemoteControlReceiver:1", "urn:dial-multiscreen-org:service:dial:1"} {
+	targets := []string{
+		"urn:samsung.com:device:RemoteControlReceiver:1",
+		"urn:dial-multiscreen-org:service:dial:1",
+		"urn:samsung.com:device:MainTVServer2:1",
+	}
+	for _, st := range targets {
 		msg := "M-SEARCH * HTTP/1.1\r\nHOST: " + ssdpAddr + "\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + st + "\r\n\r\n"
 		_, _ = conn.WriteToUDP([]byte(msg), dst)
 	}
@@ -413,22 +749,48 @@ func ssdpSearch(ctx context.Context) []string {
 		deadline = d
 	}
 	_ = conn.SetReadDeadline(deadline)
-	seen := make(map[string]struct{})
-	var out []string
+	out := make(map[string][]string)
 	buf := make([]byte, 2048)
 	for {
 		n, addr, err := conn.ReadFromUDP(buf)
 		if err != nil {
 			return out
 		}
-		resp := strings.ToLower(string(buf[:n]))
-		if !strings.Contains(resp, "samsung") && !strings.Contains(resp, "dial") {
+		raw := string(buf[:n])
+		lower := strings.ToLower(raw)
+		if !strings.Contains(lower, "samsung") && !strings.Contains(lower, "dial") {
 			continue
 		}
 		ip := addr.IP.String()
-		if _, ok := seen[ip]; !ok {
-			seen[ip] = struct{}{}
-			out = append(out, ip)
+		if _, exists := out[ip]; !exists {
+			out[ip] = nil
+		}
+		if loc := parseSSDPHeader(raw, "location"); loc != "" {
+			if !containsString(out[ip], loc) {
+				out[ip] = append(out[ip], loc)
+			}
 		}
 	}
+}
+
+func parseSSDPHeader(raw, name string) string {
+	for _, line := range strings.Split(raw, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(k), name) {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func containsString(slice []string, item string) bool {
+	for _, s := range slice {
+		if s == item {
+			return true
+		}
+	}
+	return false
 }

@@ -94,6 +94,12 @@ func (s *Server) handleTVPair(w http.ResponseWriter, r *http.Request) {
 			msg = "Choose your TV first."
 		case errors.Is(err, tv.ErrEncryptedTV):
 			kind = "unsupported"
+		case errors.Is(err, tv.ErrLegacyDenied):
+			kind = tv.OutcomeUnauthorized
+			msg = "Access denied on the TV. Choose Allow on the TV screen when it asks. If the prompt no longer appears, unblock RTV Remote in Menu › Network › AllShare Settings (or Multimedia › Device Connection Manager), then tap Try again."
+		case errors.Is(err, tv.ErrLegacyTimeout):
+			kind = tv.OutcomeTimeout
+			msg = "Pairing timed out. Keep the TV on, press Allow on the TV screen within 30–45 seconds, then tap Try again."
 		case errors.As(err, &pe):
 			kind = pe.Kind
 			for _, a := range pe.Attempts {

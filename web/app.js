@@ -615,7 +615,9 @@
       apply(await backend.launch(slug, video), false);
       return true;
     } catch (err) {
-      showToast(err.message || 'Request failed', true);
+      const msg = err.message || 'Request failed';
+      showToast(msg, true);
+      if (el.searchSheet.open) setSearchStatus(msg, true);
       return false;
     } finally {
       if (button) button.classList.remove('pending');
@@ -916,8 +918,8 @@
   }
 
   const PAIR_FAIL_TITLES = {
-    unauthorized: 'The TV said no',
-    timeout: 'No answer from the TV',
+    unauthorized: 'Access denied on the TV',
+    timeout: 'Pairing timed out',
     silent: 'No answer from the TV',
     unsupported: 'This TV is not supported',
     tls: 'Secure connection failed',
@@ -932,11 +934,11 @@
     showTvStep('pair');
     el.pairRetryBtn.hidden = true;
     el.pairDiagBtn.hidden = true;
-    el.pairTitle.textContent = 'Look at your TV';
-    el.pairText.innerHTML = 'Choose <b>Allow</b> on the TV screen with the TV\'s own remote. You only need to do this once.';
+    el.pairTitle.textContent = 'Press Allow on the TV';
+    el.pairText.innerHTML = 'Waiting for approval on the TV. Choose <b>Allow</b> on the TV screen with the TV\'s own remote. You only need to do this once.';
     pairDiagTimer = setTimeout(() => {
       if (token !== pairToken) return;
-      el.pairText.innerHTML = 'Choose <b>Allow</b> on the TV screen with the TV\'s own remote. No prompt yet? Keep waiting, or tap <b>Diagnostics</b> to see why.';
+      el.pairText.innerHTML = 'Still waiting for the TV. Choose <b>Allow</b> on the TV screen with the TV\'s own remote, or tap <b>Diagnostics</b> to see why.';
       el.pairDiagBtn.hidden = false;
     }, 15000);
     try {
@@ -944,7 +946,7 @@
       clearTimeout(pairDiagTimer);
       if (token !== pairToken) return;
       el.pairDiagBtn.hidden = true;
-      el.pairTitle.textContent = 'Paired';
+      el.pairTitle.textContent = 'Allowed';
       el.pairText.textContent = `This phone now controls ${tvName() || 'your TV'}.`;
       updateAppHeader(lastSnap || {});
       if (lastSnap) render(lastSnap);
@@ -1163,7 +1165,7 @@
       showTvStep('pin');
     } else if (diagReturnStep === 'pair') {
       showTvStep('pair');
-      if (el.pairTitle.textContent === 'Look at your TV') {
+      if (el.pairTitle.textContent === 'Press Allow on the TV' || el.pairTitle.textContent === 'Look at your TV') {
         el.pairTitle.textContent = 'Pairing paused';
         el.pairText.textContent = 'Tap Try again to ask the TV to show its Allow prompt.';
       }
