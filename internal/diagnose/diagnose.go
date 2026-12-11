@@ -186,6 +186,10 @@ func Run(ctx context.Context, ip string, saved *Saved) Report {
 		writeAttempt(&b, a)
 	}
 
+	line("")
+	line("ENCRYPTED PIN PAIRING (8080 /ws/pairing & 8000 socket.io)")
+	enc8080OK, enc8000OK := probeEncryptedDiag(ctx, ip, open, line)
+
 	if saved != nil && len(saved.LastPair) > 0 {
 		line("")
 		line("LAST PAIRING ATTEMPT")
@@ -194,7 +198,7 @@ func Run(ctx context.Context, ip string, saved *Saved) Report {
 		}
 	}
 
-	hints = append(hints, verdict(ip, open, info, power, wsTraces, saved)...)
+	hints = append(hints, verdict(ip, open, info, power, wsTraces, saved, enc8080OK, enc8000OK)...)
 	line("")
 	line("WHAT THIS MEANS")
 	for _, h := range hints {
@@ -243,7 +247,7 @@ func writeAttempt(b *strings.Builder, a tv.RemoteAttempt) {
 	}
 }
 
-func verdict(ip string, open map[int]bool, info map[string]any, power string, ws []tv.RemoteAttempt, saved *Saved) []string {
+func verdict(ip string, open map[int]bool, info map[string]any, power string, ws []tv.RemoteAttempt, saved *Saved, enc8080OK, enc8000OK bool) []string {
 	var h []string
 	anyOpen := len(open) > 0
 	if !anyOpen {
@@ -252,17 +256,18 @@ func verdict(ip string, open map[int]bool, info map[string]any, power string, ws
 	if power != "" && !strings.EqualFold(power, "on") {
 		h = append(h, fmt.Sprintf("The TV reports PowerState %q: some models do not show the Allow prompt in standby. Turn the picture on first.", power))
 	}
-	if info == nil && open[55000] {
-		h = append(h, "Only the old port 55000 is open: a 2010-2013 TV. It is controlled over that port and shows a short Allow prompt the first time.")
-	}
-	if info == nil && !open[55000] && open[8080] && (open[8000] || open[7676] || open[9197]) {
-		h = append(h, "Looks like a 2014-2015 (H/J series) TV: it uses encrypted PIN pairing on port 8080, which RTV Remote does not support.")
+	if enc8080OK && enc8000OK {
+		h = append(h, "2014-2015 (H/J series) encrypted PIN pairing endpoints (8080 /ws/pairing and 8000 socket.io) responded. Select the TV and enter the 4-digit PIN shown on screen.")
+	} else if info == nil && open[8080] && (open[8000] || open[7676] || open[9197]) {
+		h = append(h, "Looks like a 2014-2015 (H/J series) TV: try PIN pairing (ports 8080/8000), or tap Try legacy mode (port 55000) if PIN pairing fails.")
+	} else if info == nil && open[55000] {
+		h = append(h, "Only the old port 55000 is open: a 2010-2015 legacy TV. It is controlled over that port and shows a short Allow prompt the first time.")
 	}
 	if info != nil {
 		dev, _ := info["device"].(map[string]any)
 		model := fmt.Sprint(dev["modelName"])
 		if y := discovery.ModelYear(model, fmt.Sprint(dev["model"])); y == 2014 || y == 2015 {
-			h = append(h, fmt.Sprintf("Model %s is from %d (H/J series): encrypted pairing, not supported.", model, y))
+			h = append(h, fmt.Sprintf("Model %s is from %d (H/J series): uses encrypted PIN pairing on ports 8080/8000.", model, y))
 		}
 		if fmt.Sprint(dev["TokenAuthSupport"]) == "true" && !open[8002] {
 			h = append(h, "The TV needs the secure port 8002 (token auth) but it is closed. Turn the TV fully on; if it stays closed, check IP Remote / Power On with Mobile in network settings.")
@@ -308,6 +313,57 @@ func verdict(ip string, open map[int]bool, info map[string]any, power string, ws
 		h = append(h, "Nothing obviously wrong. Send this screenshot together with the TV model and year.")
 	}
 	return h
+}
+
+func probeEncryptedDiag(ctx context.Context, ip string, open map[int]bool, line func(string, ...any)) (ok8080 bool, ok8000 bool) {
+	if !open[8080] && !open[8000] {
+		line("  (skipped: ports 8080 and 8000 are closed)")
+		return false, false
+	}
+	client := &http.Client{Timeout: restTimeout}
+	doGet := func(label, rawURL string) (int, string, error) {
+		rctx, cancel := context.WithTimeout(ctx, restTimeout)
+		defer cancel()
+		req, err := http.NewRequestWithContext(rctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return 0, "", err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			line("  %-24s err: %s", label, shortErr(err))
+			return 0, "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		snippet := strings.TrimSpace(strings.ReplaceAll(string(body), "\n", " "))
+		if len(snippet) > 80 {
+			snippet = snippet[:80] + "…"
+		}
+		if snippet != "" {
+			line("  %-24s HTTP %d  %s", label, resp.StatusCode, snippet)
+		} else {
+			line("  %-24s HTTP %d", label, resp.StatusCode)
+		}
+		return resp.StatusCode, string(body), nil
+	}
+	if open[8080] {
+		if code, _, err := doGet("8080 /ws/apps/CloudPIN", fmt.Sprintf("http://%s:8080/ws/apps/CloudPINPage", ip)); err == nil && code >= 200 && code < 300 {
+			ok8080 = true
+		}
+		if code, _, err := doGet("8080 /ws/pairing?step=0", fmt.Sprintf("http://%s:8080/ws/pairing?step=0&app_id=12345&device_id=rtv-diag&type=1", ip)); err == nil && code >= 200 && code < 300 {
+			ok8080 = true
+		}
+	} else {
+		line("  8080 /ws/pairing         closed")
+	}
+	if open[8000] {
+		if code, body, err := doGet("8000 /socket.io/1/", fmt.Sprintf("http://%s:8000/socket.io/1/?t=%d", ip, time.Now().UnixMilli())); err == nil && code >= 200 && code < 300 && strings.Contains(body, ":") {
+			ok8000 = true
+		}
+	} else {
+		line("  8000 /socket.io/1/       closed")
+	}
+	return ok8080, ok8000
 }
 
 func checkPorts(ctx context.Context, ip string) []portResult {

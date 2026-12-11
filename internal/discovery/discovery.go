@@ -21,15 +21,16 @@ import (
 const (
 	// DriverSamsung is a Tizen TV (2016+) controlled over WebSocket.
 	DriverSamsung = "samsung"
-	// DriverSamsungLegacy is a 2010–2013 TV controlled over TCP port 55000.
+	// DriverSamsungLegacy is a 2010–2015 TV controlled over TCP port 55000.
 	DriverSamsungLegacy = "samsung_legacy"
-	// DriverSamsungEncrypted is a 2014–2015 (H/J) TV that needs encrypted PIN pairing, which is
-	// not supported; it is listed so the app can say so.
+	// DriverSamsungEncrypted is a 2014–2015 (H/J) TV controlled via HTTP PIN pairing (8080) and encrypted socket.io (8000).
 	DriverSamsungEncrypted = "samsung_encrypted"
 
-	tizenPort  = 8001
-	tizenTLS   = 8002
-	legacyPort = 55000
+	tizenPort            = 8001
+	tizenTLS             = 8002
+	encryptedSocketPort  = 8000
+	encryptedPairingPort = 8080
+	legacyPort           = 55000
 
 	probeDialTimeout = 2 * time.Second
 
@@ -53,6 +54,8 @@ type Device struct {
 	Year int `json:"year,omitempty"`
 	// Power is the PowerState the TV reports ("on" or "standby").
 	Power string `json:"power,omitempty"`
+	// DIALURL is the DIAL Application-URL discovered via UPnP, if available.
+	DIALURL string `json:"dialURL,omitempty"`
 	// Note explains a TV the app cannot control.
 	Note string `json:"note,omitempty"`
 }
@@ -131,11 +134,22 @@ func Probe(ctx context.Context, ip string) (Device, error) {
 	}
 	ip = parsed.String()
 
+	// Prefer 2014–2015 H/J encrypted PIN pairing when port 8000 and 8080 pairing endpoints respond.
+	// Checked before /api/v2/ and legacy 55000 because some J-series TVs also answer /api/v2/ or 55000.
+	if isEncryptedTV(ctx, ip) {
+		return Device{
+			IP:     ip,
+			Name:   "Samsung TV (2014–2015 PIN)",
+			Driver: DriverSamsungEncrypted,
+			Year:   2014,
+		}, nil
+	}
 	info, secure, err := tizenInfo(ctx, ip)
 	if err == nil {
+		year := ModelYear(info.Device.ModelName, info.Device.Model)
 		d := Device{
 			IP: ip, Name: info.name(), Model: info.Device.ModelName, Driver: DriverSamsung,
-			MAC: info.Device.WifiMac, Year: ModelYear(info.Device.ModelName, info.Device.Model), Power: info.Device.PowerState,
+			MAC: info.Device.WifiMac, Year: year, Power: info.Device.PowerState,
 		}
 		// 2018+ models only accept the secure channel; a slow answer from port 8002 must not
 		// demote them to the plain one, which they silently ignore.
@@ -146,25 +160,61 @@ func Probe(ctx context.Context, ip string) (Device, error) {
 		return d, nil
 	}
 	if portOpenWithin(ctx, ip, legacyPort, probeDialTimeout) {
-		return Device{IP: ip, Name: "Samsung TV (2010–2013)", Driver: DriverSamsungLegacy}, nil
+		return Device{IP: ip, Name: "Samsung TV (2010–2015)", Driver: DriverSamsungLegacy}, nil
 	}
-	if looksEncrypted(ctx, ip) {
-		return Device{
-			IP: ip, Name: "Samsung TV (2014–2015)", Driver: DriverSamsungEncrypted, Year: 2014,
-			Note: "2014–2015 (H/J series) TVs use encrypted PIN pairing, which RTV Remote does not support.",
-		}, nil
-	}
-	return Device{}, fmt.Errorf("No Samsung TV answers at %s (remote-control ports 8001, 8002 and 55000 are closed or blocked)", ip)
+	return Device{}, fmt.Errorf("No Samsung TV answers at %s (remote-control ports 8001, 8002, 8080/8000 and 55000 are closed or blocked)", ip)
 }
 
-// looksEncrypted reports whether ip has the ports of a 2014–2015 Samsung TV (8080 plus one of
-// 8000, 7676 and 9197) but no /api/v2/.
-func looksEncrypted(ctx context.Context, ip string) bool {
-	if !portOpenWithin(ctx, ip, 8080, probeDialTimeout) {
+// ProbeDriver probes ip forcing a specific driver (e.g. DriverSamsungLegacy as fallback).
+func ProbeDriver(ctx context.Context, ip, driver string) (Device, error) {
+	if driver == "" {
+		return Probe(ctx, ip)
+	}
+	parsed := net.ParseIP(strings.TrimSpace(ip))
+	if parsed == nil {
+		return Device{}, fmt.Errorf("%q is not an IP address", ip)
+	}
+	if parsed.To4() == nil {
+		return Device{}, fmt.Errorf("%q is an IPv6 address: use the TV's IPv4 address, like 192.168.1.20", ip)
+	}
+	ip = parsed.String()
+	switch driver {
+	case DriverSamsungLegacy:
+		if !portOpenWithin(ctx, ip, legacyPort, probeDialTimeout) {
+			return Device{}, fmt.Errorf("Legacy remote port %d is not open at %s", legacyPort, ip)
+		}
+		return Device{IP: ip, Name: "Samsung TV (Legacy)", Driver: DriverSamsungLegacy}, nil
+	case DriverSamsungEncrypted:
+		if !isEncryptedTV(ctx, ip) {
+			return Device{}, fmt.Errorf("Encrypted PIN pairing ports (8080/8000) did not answer at %s", ip)
+		}
+		return Device{IP: ip, Name: "Samsung TV (2014–2015 PIN)", Driver: DriverSamsungEncrypted, Year: 2014}, nil
+	default:
+		return Probe(ctx, ip)
+	}
+}
+
+// isEncryptedTV reports whether ip responds on the 2014–2015 Samsung H/J pairing endpoints
+// (HTTP 8080 /ws/apps/CloudPINPage or /ws/pairing) and has socket.io port 8000 open.
+func isEncryptedTV(ctx context.Context, ip string) bool {
+	if !portOpenWithin(ctx, ip, encryptedSocketPort, probeDialTimeout) || !portOpenWithin(ctx, ip, encryptedPairingPort, probeDialTimeout) {
 		return false
 	}
-	for _, p := range []int{8000, 7676, 9197} {
-		if portOpenWithin(ctx, ip, p, probeDialTimeout) {
+	probeCtx, cancel := context.WithTimeout(ctx, infoTimeout)
+	defer cancel()
+	client := &http.Client{Timeout: infoTimeout}
+	for _, path := range []string{"/ws/apps/CloudPINPage", "/ws/pairing?step=0&app_id=12345&device_id=rtv-probe&type=1"} {
+		u := fmt.Sprintf("http://%s%s", net.JoinHostPort(ip, fmt.Sprint(encryptedPairingPort)), path)
+		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, u, nil)
+		if err != nil {
+			continue
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return true
 		}
 	}
@@ -319,7 +369,7 @@ func scanSubnet(ctx context.Context, local net.IP) []string {
 		go func() {
 			defer wg.Done()
 			for ip := range jobs {
-				if portOpen(ctx, ip, tizenPort) || portOpen(ctx, ip, tizenTLS) || portOpen(ctx, ip, legacyPort) {
+				if portOpen(ctx, ip, tizenPort) || portOpen(ctx, ip, tizenTLS) || portOpen(ctx, ip, encryptedSocketPort) || portOpen(ctx, ip, legacyPort) {
 					mu.Lock()
 					found = append(found, ip)
 					mu.Unlock()

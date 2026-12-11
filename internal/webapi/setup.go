@@ -39,6 +39,10 @@ func appIndexHTML() []byte {
 }
 
 func (s *Server) handleTVInfo(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("verify") == "1" {
+		writeJSON(w, http.StatusOK, s.cfg.Setup.Verify(r.Context()))
+		return
+	}
 	writeJSON(w, http.StatusOK, s.cfg.Setup.Current())
 }
 
@@ -60,7 +64,8 @@ func (s *Server) handleTVDiscover(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTVSelect(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		IP string `json:"ip"`
+		IP     string `json:"ip"`
+		Driver string `json:"driver,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxKeyBodyBytes)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON body.")
@@ -68,9 +73,9 @@ func (s *Server) handleTVSelect(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), keyActionTimeout)
 	defer cancel()
-	info, err := s.cfg.Setup.Select(ctx, strings.TrimSpace(req.IP))
+	info, err := s.cfg.Setup.Select(ctx, strings.TrimSpace(req.IP), strings.TrimSpace(req.Driver))
 	if err != nil {
-		s.logger.Warn("tv select failed", "ip", req.IP, "error", err)
+		s.logger.Warn("tv select failed", "ip", req.IP, "driver", req.Driver, "error", err)
 		writeError(w, http.StatusBadGateway, fmt.Sprintf("%v. Check that the TV is on and on the same Wi-Fi.", err))
 		return
 	}
@@ -102,6 +107,59 @@ func (s *Server) handleTVPair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logger.Info("tv paired")
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleTVPinStart(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Force bool `json:"force"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxKeyBodyBytes)).Decode(&req)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), keyActionTimeout)
+	defer cancel()
+	info, err := s.cfg.Setup.StartPIN(ctx, req.Force)
+	if err != nil {
+		s.logger.Warn("tv pin start failed", "error", err)
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.logger.Info("tv pin requested", "force", req.Force)
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleTVPinSubmit(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PIN string `json:"pin"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxKeyBodyBytes)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON body.")
+		return
+	}
+	pin := strings.TrimSpace(req.PIN)
+	if len(pin) != 4 {
+		writeError(w, http.StatusBadRequest, "Enter the 4-digit PIN shown on your TV.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	info, err := s.cfg.Setup.SubmitPIN(ctx, pin)
+	if err != nil {
+		s.logger.Warn("tv pin pairing failed", "error", err)
+		status := http.StatusBadGateway
+		msg := err.Error()
+		switch {
+		case errors.Is(err, tv.ErrWrongPIN):
+			status = http.StatusUnauthorized
+			msg = "Wrong PIN. Check the 4-digit code on your TV and try again."
+		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+			msg = "The TV did not respond in time. Tap Show PIN again and retry."
+		}
+		writeError(w, status, msg)
+		return
+	}
+	s.logger.Info("tv paired via PIN")
 	writeJSON(w, http.StatusOK, info)
 }
 

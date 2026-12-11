@@ -52,9 +52,13 @@ type Config struct {
 // TVSetup finds, selects and pairs the TV in the Android remote app.
 type TVSetup interface {
 	Current() remoteapp.TVInfo
+	Verify(ctx context.Context) remoteapp.TVInfo
+	MarkDisconnected(err error)
 	Discover(ctx context.Context) ([]discovery.Device, error)
-	Select(ctx context.Context, ip string) (remoteapp.TVInfo, error)
+	Select(ctx context.Context, ip, driver string) (remoteapp.TVInfo, error)
 	Pair(ctx context.Context) (remoteapp.TVInfo, error)
+	StartPIN(ctx context.Context, force bool) (remoteapp.TVInfo, error)
+	SubmitPIN(ctx context.Context, pin string) (remoteapp.TVInfo, error)
 	Diagnose(ctx context.Context, ip string) (diagnose.Report, error)
 }
 
@@ -107,6 +111,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /api/tv/discover", s.requireAuth(s.handleTVDiscover))
 		mux.HandleFunc("POST /api/tv/select", s.requireAuth(s.handleTVSelect))
 		mux.HandleFunc("POST /api/tv/pair", s.requireAuth(s.handleTVPair))
+		mux.HandleFunc("POST /api/tv/pin/start", s.requireAuth(s.handleTVPinStart))
+		mux.HandleFunc("POST /api/tv/pin", s.requireAuth(s.handleTVPinSubmit))
 		mux.HandleFunc("POST /api/tv/diagnose", s.requireAuth(s.handleTVDiagnose))
 	}
 
@@ -337,6 +343,9 @@ func (s *Server) handleKey(w http.ResponseWriter, r *http.Request) {
 	ev, err := s.tv.SendKeyEvent(ctx, key)
 	if err != nil {
 		s.logger.Error("web UI failed to send key", "key", key, "user_id", userID, "error", err)
+		if s.cfg.Setup != nil {
+			s.cfg.Setup.MarkDisconnected(err)
+		}
 		writeError(w, http.StatusBadGateway, fmt.Sprintf("TV error: %v", err))
 		return
 	}
