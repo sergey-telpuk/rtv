@@ -70,6 +70,8 @@
     tvSheet: $('tvSheet'), tvStepFind: $('tvStepFind'), tvStepPair: $('tvStepPair'), tvStatus: $('tvStatus'),
     tvList: $('tvList'), tvRescanBtn: $('tvRescanBtn'), tvManualForm: $('tvManualForm'), tvIpInput: $('tvIpInput'),
     closeTvBtn: $('closeTvBtn'), pairTitle: $('pairTitle'), pairText: $('pairText'), pairRetryBtn: $('pairRetryBtn'),
+    pairDiagBtn: $('pairDiagBtn'), tvStepDiag: $('tvStepDiag'), diagText: $('diagText'), diagIntro: $('diagIntro'),
+    diagCopyBtn: $('diagCopyBtn'), diagRunBtn: $('diagRunBtn'), diagBackBtn: $('diagBackBtn'), tvDiagBtn: $('tvDiagBtn'),
   };
   const APP_NAMES = { youtube: 'YouTube' };
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
@@ -158,7 +160,7 @@
   // ---------- Go API backend ----------
 
   class ApiError extends Error {
-    constructor(message, status) { super(message); this.status = status; }
+    constructor(message, status, kind) { super(message); this.status = status; this.kind = kind || ''; }
   }
 
   class ApiBackend {
@@ -181,7 +183,7 @@
       }
       let body = null;
       try { body = await res.json(); } catch (_) { /* non-JSON response */ }
-      if (!res.ok) throw new ApiError((body && body.error) || `HTTP ${res.status}`, res.status);
+      if (!res.ok) throw new ApiError((body && body.error) || `HTTP ${res.status}`, res.status, body && body.kind);
       if (!body || (expectState && typeof body.driver !== 'string')) throw new ApiError('Unexpected API response.', res.status);
       return body;
     }
@@ -226,6 +228,14 @@
     }
 
     pair() { return this.request('api/tv/pair', { method: 'POST' }, false); }
+
+    diagnose(ip) {
+      return this.request('api/tv/diagnose', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ip: ip || '' }),
+      }, false);
+    }
 
     // Server-sent events read via fetch so the Telegram initData header can be sent.
     async stream(onEvent, onDisconnect) {
@@ -727,6 +737,8 @@
   function showTvStep(step) {
     el.tvStepFind.hidden = step !== 'find';
     el.tvStepPair.hidden = step !== 'pair';
+    el.tvStepDiag.hidden = step !== 'diag';
+    el.tvSheet.classList.toggle('is-diag', step === 'diag');
   }
 
   function openTvSheet(required, pairNow) {
@@ -816,15 +828,35 @@
     }
   }
 
+  const PAIR_FAIL_TITLES = {
+    unauthorized: 'The TV said no',
+    timeout: 'No answer from the TV',
+    silent: 'No answer from the TV',
+    unsupported: 'This TV is not supported',
+    tls: 'Secure connection failed',
+    refused: 'Cannot reach the TV',
+    unreachable: 'Cannot reach the TV',
+  };
+  let pairDiagTimer = 0;
+
   async function pairTV() {
     const token = ++pairToken;
+    clearTimeout(pairDiagTimer);
     showTvStep('pair');
     el.pairRetryBtn.hidden = true;
+    el.pairDiagBtn.hidden = true;
     el.pairTitle.textContent = 'Look at your TV';
     el.pairText.innerHTML = 'Choose <b>Allow</b> on the TV screen with the TV\'s own remote. You only need to do this once.';
+    pairDiagTimer = setTimeout(() => {
+      if (token !== pairToken) return;
+      el.pairText.innerHTML = 'Choose <b>Allow</b> on the TV screen with the TV\'s own remote. No prompt yet? Keep waiting, or tap <b>Diagnostics</b> to see why.';
+      el.pairDiagBtn.hidden = false;
+    }, 15000);
     try {
       currentTV = await backend.pair();
+      clearTimeout(pairDiagTimer);
       if (token !== pairToken) return;
+      el.pairDiagBtn.hidden = true;
       el.pairTitle.textContent = 'Paired';
       el.pairText.textContent = `This phone now controls ${tvName() || 'your TV'}.`;
       setMode('live', liveLabel({}));
@@ -834,12 +866,125 @@
       closeTvSheet();
       showToast(`Connected to ${tvName() || 'your TV'}`);
     } catch (err) {
+      clearTimeout(pairDiagTimer);
       if (token !== pairToken) return;
-      el.pairTitle.textContent = 'Not paired yet';
+      el.pairTitle.textContent = PAIR_FAIL_TITLES[err.kind] || 'Not paired yet';
       el.pairText.textContent = err.message || 'The TV did not answer.';
-      el.pairRetryBtn.hidden = false;
+      el.pairRetryBtn.hidden = err.kind === 'unsupported';
+      el.pairDiagBtn.hidden = false;
     }
   }
+
+  // ---------- Diagnostics: one screenshot for the developer ----------
+
+  let diagReturnStep = 'find';
+  let diagIp = '';
+  let diagRun = 0;
+  let diagReport = '';
+  let copyLabelTimer = 0;
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).then(() => true, () => copyTextFallback(text));
+    }
+    return Promise.resolve(copyTextFallback(text));
+  }
+
+  function copyTextFallback(text) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '0';
+    area.style.left = '0';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.focus();
+    area.select();
+    area.setSelectionRange(0, text.length);
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+    document.body.removeChild(area);
+    return ok;
+  }
+
+  async function runDiagnostics(fromStep, ip) {
+    if (!backend) return;
+    if (fromStep) diagReturnStep = fromStep;
+    if (typeof ip === 'string') diagIp = ip;
+    const run = ++diagRun;
+    pairToken++;
+    clearTimeout(pairDiagTimer);
+    showTvStep('diag');
+    diagReport = '';
+    el.diagCopyBtn.disabled = true;
+    el.diagRunBtn.disabled = true;
+    el.diagText.classList.add('busy');
+    el.diagIntro.textContent = 'Checking the TV: ports, its REST info and the remote channel. This takes about 15 seconds. If the TV shows an Allow prompt, choose Allow.';
+    el.diagText.textContent = 'Working…';
+    try {
+      const report = await backend.diagnose(diagIp);
+      if (run !== diagRun) return;
+      diagReport = report.text || '';
+      el.diagText.textContent = diagReport;
+      el.diagIntro.textContent = 'Send a screenshot of this page (scroll for the rest) with the TV model and year, or tap Copy.';
+      el.diagCopyBtn.disabled = !diagReport;
+    } catch (err) {
+      if (run !== diagRun) return;
+      el.diagText.textContent = err.message || 'Diagnostics failed.';
+      el.diagIntro.textContent = 'Diagnostics could not run.';
+    } finally {
+      if (run === diagRun) {
+        el.diagText.classList.remove('busy');
+        el.diagRunBtn.disabled = false;
+      }
+    }
+  }
+
+  function findStepDiagIp() {
+    const typed = el.tvIpInput.value.trim();
+    if (typed) return typed;
+    if (currentTV && currentTV.tv) return currentTV.tv.ip;
+    const first = el.tvList.querySelector('.tv-item-sub');
+    if (first) {
+      const parts = first.textContent.split(' · ');
+      return parts[parts.length - 1];
+    }
+    return '';
+  }
+
+  el.tvDiagBtn.addEventListener('click', () => {
+    const ip = findStepDiagIp();
+    if (!ip) {
+      setTvStatus('Enter the TV\'s IP address first, then tap Diagnostics.', true);
+      return;
+    }
+    runDiagnostics('find', ip);
+  });
+  el.pairDiagBtn.addEventListener('click', () => {
+    runDiagnostics('pair', currentTV && currentTV.tv ? currentTV.tv.ip : '');
+  });
+  el.diagRunBtn.addEventListener('click', () => runDiagnostics());
+  el.diagBackBtn.addEventListener('click', () => {
+    diagRun++;
+    if (diagReturnStep === 'pair') {
+      showTvStep('pair');
+      if (el.pairTitle.textContent === 'Look at your TV') {
+        el.pairTitle.textContent = 'Pairing paused';
+        el.pairText.textContent = 'Tap Try again to ask the TV to show its Allow prompt.';
+      }
+      el.pairRetryBtn.hidden = el.pairTitle.textContent === 'This TV is not supported';
+    } else {
+      showTvStep('find');
+    }
+  });
+  el.diagCopyBtn.addEventListener('click', async () => {
+    if (!diagReport) return;
+    const ok = await copyText(diagReport);
+    el.diagCopyBtn.textContent = ok ? 'Copied' : 'Select and copy by hand';
+    clearTimeout(copyLabelTimer);
+    copyLabelTimer = setTimeout(() => { el.diagCopyBtn.textContent = 'Copy'; }, 2500);
+  });
 
   el.tvRescanBtn.addEventListener('click', discoverTVs);
   el.tvManualForm.addEventListener('submit', (e) => {

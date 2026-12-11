@@ -1,0 +1,441 @@
+// Package diagnose collects what a user can send in one screenshot when the TV does not pair:
+// which ports answer, what the TV's REST API says and how its remote channel reacts.
+package diagnose
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sergey-telpuk/rtv/internal/discovery"
+	"github.com/sergey-telpuk/rtv/internal/lan"
+	"github.com/sergey-telpuk/rtv/internal/tv"
+	"github.com/sergey-telpuk/rtv/internal/version"
+)
+
+const (
+	portTimeout  = 2 * time.Second
+	restTimeout  = 3 * time.Second
+	wsWindow     = 6 * time.Second
+	maxRESTBytes = 2500
+	appName      = "RTV Remote"
+)
+
+// diagPorts: 8001 ws/REST (2016+), 8002 wss (2018+), 55000 legacy (2010-2013), 8080/8000
+// encrypted (2014-2015), 9197 DLNA, 7676 Samsung remote receiver.
+var diagPorts = []int{8001, 8002, 55000, 8080, 8000, 9197, 7676}
+
+// Saved describes what the app knows about the TV before diagnosing.
+type Saved struct {
+	Name     string
+	Driver   string
+	Endpoint string
+	Paired   bool
+	// LastPair is the trace of the last pairing attempt in this app run.
+	LastPair []tv.RemoteAttempt
+}
+
+// Report is the result: Text is the screenshot-friendly page, Hints the plain-language verdict.
+type Report struct {
+	Text  string   `json:"text"`
+	Hints []string `json:"hints"`
+}
+
+type portResult struct {
+	Port    int
+	Open    bool
+	Latency time.Duration
+	Err     string
+}
+
+type restResult struct {
+	URL    string
+	Status int
+	Err    string
+	Body   []byte
+	Info   map[string]any
+}
+
+// Run diagnoses the TV at ip. Probing the remote channel makes a TV that has not seen
+// "RTV Remote" before show its Allow prompt, which is itself a useful observation.
+func Run(ctx context.Context, ip string, saved *Saved) Report {
+	ip = strings.TrimSpace(ip)
+	var b strings.Builder
+	var hints []string
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+
+	phone := "unknown"
+	if p, err := lan.Address(net.JoinHostPort(ip, "8001")); err == nil {
+		phone = p.String()
+	}
+	line("RTV Remote diagnostics")
+	line("app v%s, %s/%s, %s", version.Version, runtime.GOOS, runtime.GOARCH, runtime.Version())
+	line("time  %s", time.Now().UTC().Format("2006-01-02 15:04:05 UTC"))
+	line("phone %s", phone)
+	line("TV    %s", ip)
+	if saved != nil && saved.Name != "" {
+		paired := "no"
+		if saved.Paired {
+			paired = "yes"
+		}
+		line("saved %s, driver %s, channel %s, paired %s", saved.Name, saved.Driver, saved.Endpoint, paired)
+	}
+	if parsed := net.ParseIP(ip); parsed == nil || parsed.To4() == nil {
+		hints = append(hints, "The TV address must be an IPv4 address like 192.168.1.20.")
+	} else if phone != "unknown" && !sameSubnet24(parsed, phone) {
+		hints = append(hints, fmt.Sprintf("The phone (%s) and the TV (%s) are on different subnets: connect both to the same Wi-Fi, not a guest network.", phone, ip))
+	}
+
+	var (
+		ports []portResult
+		rests []restResult
+		wg    sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() { defer wg.Done(); ports = checkPorts(ctx, ip) }()
+	go func() { defer wg.Done(); rests = fetchREST(ctx, ip) }()
+	wg.Wait()
+
+	line("")
+	line("PORTS")
+	open := map[int]bool{}
+	var openText []string
+	closed := map[string][]string{}
+	var closedOrder []string
+	for _, p := range ports {
+		if p.Open {
+			open[p.Port] = true
+			openText = append(openText, fmt.Sprintf("%d (%d ms)", p.Port, p.Latency.Milliseconds()))
+			continue
+		}
+		if _, ok := closed[p.Err]; !ok {
+			closedOrder = append(closedOrder, p.Err)
+		}
+		closed[p.Err] = append(closed[p.Err], fmt.Sprint(p.Port))
+	}
+	if len(openText) == 0 {
+		openText = []string{"none"}
+	}
+	line("  open: %s", strings.Join(openText, ", "))
+	for _, e := range closedOrder {
+		line("  closed (%s): %s", e, strings.Join(closed[e], ", "))
+	}
+
+	line("")
+	line("REST /api/v2/")
+	var info map[string]any
+	for _, r := range rests {
+		if r.Err != "" {
+			line("  %s -> %s", restLabel(r.URL), r.Err)
+			continue
+		}
+		line("  %s -> HTTP %d", restLabel(r.URL), r.Status)
+		if info == nil && r.Info != nil {
+			info = r.Info
+		}
+	}
+	power, raw := "", ""
+	if info != nil {
+		dev, _ := info["device"].(map[string]any)
+		get := func(m map[string]any, k string) string {
+			if v, ok := m[k]; ok && v != nil {
+				return fmt.Sprint(v)
+			}
+			return "-"
+		}
+		model := get(dev, "modelName")
+		power = get(dev, "PowerState")
+		line("  modelName %s (%s)", model, yearText(model, get(dev, "model")))
+		line("  model %s | type %s", get(dev, "model"), get(dev, "type"))
+		line("  name %s", get(dev, "name"))
+		line("  OS %s | FrameTV %s | TokenAuth %s", get(dev, "OS"), get(dev, "FrameTVSupport"), get(dev, "TokenAuthSupport"))
+		line("  power %s | net %s | country %s", power, get(dev, "networkType"), get(dev, "countryCode"))
+		if power == "-" {
+			power = ""
+		}
+		for _, r := range rests {
+			if r.Info != nil {
+				raw = prettyTruncate(r.Body)
+				break
+			}
+		}
+	} else {
+		line("  no answer: not a 2016+ Samsung TV, or its network control is off")
+	}
+
+	line("")
+	line("REMOTE CHANNEL (new remote, no token; the TV may show Allow now)")
+	var wsTraces []tv.RemoteAttempt
+	for _, ep := range []tv.Endpoint{tv.EndpointTLS, tv.EndpointPlain} {
+		if !open[ep.Port] {
+			wsTraces = append(wsTraces, tv.RemoteAttempt{Endpoint: ep.String(), Outcome: tv.OutcomeRefused, Detail: "port closed, not tried"})
+			continue
+		}
+		wsTraces = append(wsTraces, tv.ProbeRemote(ctx, ip, ep, appName, wsWindow))
+	}
+	for _, a := range wsTraces {
+		writeAttempt(&b, a)
+	}
+
+	if saved != nil && len(saved.LastPair) > 0 {
+		line("")
+		line("LAST PAIRING ATTEMPT")
+		for _, a := range saved.LastPair {
+			writeAttempt(&b, a)
+		}
+	}
+
+	hints = append(hints, verdict(ip, open, info, power, wsTraces, saved)...)
+	line("")
+	line("WHAT THIS MEANS")
+	for _, h := range hints {
+		for i, l := range wrap(h, 48) {
+			if i == 0 {
+				line("  - %s", l)
+			} else {
+				line("    %s", l)
+			}
+		}
+	}
+	if raw != "" {
+		line("")
+		line("RAW /api/v2/ JSON")
+		for _, l := range strings.Split(raw, "\n") {
+			line("  %s", l)
+		}
+	}
+	return Report{Text: b.String(), Hints: hints}
+}
+
+func writeAttempt(b *strings.Builder, a tv.RemoteAttempt) {
+	token := "no token"
+	if a.UsedToken {
+		token = "saved token"
+	}
+	fmt.Fprintf(b, "  %s (%s) -> %s", a.Endpoint, token, strings.ToUpper(a.Outcome))
+	if a.HTTPStatus != 0 {
+		fmt.Fprintf(b, ", HTTP %d", a.HTTPStatus)
+	}
+	if a.ElapsedMS > 0 {
+		fmt.Fprintf(b, ", %d ms", a.ElapsedMS)
+	}
+	b.WriteString("\n")
+	if a.Detail != "" && a.Outcome != tv.OutcomeUnauthorized && a.Outcome != tv.OutcomeTimeout {
+		fmt.Fprintf(b, "    %s\n", a.Detail)
+	}
+	if a.Nudged {
+		b.WriteString("    sent a harmless query after 4 s of silence\n")
+	}
+	for _, e := range a.Events {
+		fmt.Fprintf(b, "    TV said: %s\n", truncate(e, 200))
+	}
+	if len(a.Events) == 0 && a.HTTPStatus == 101 {
+		b.WriteString("    TV said: (nothing)\n")
+	}
+}
+
+func verdict(ip string, open map[int]bool, info map[string]any, power string, ws []tv.RemoteAttempt, saved *Saved) []string {
+	var h []string
+	anyOpen := len(open) > 0
+	if !anyOpen {
+		h = append(h, "No TV port answers. The TV is off or in deep standby, on another network, or blocks the phone (guest Wi-Fi, client isolation). Turn the TV fully on and check the IP.")
+	}
+	if power != "" && !strings.EqualFold(power, "on") {
+		h = append(h, fmt.Sprintf("The TV reports PowerState %q: some models do not show the Allow prompt in standby. Turn the picture on first.", power))
+	}
+	if info == nil && open[55000] {
+		h = append(h, "Only the old port 55000 is open: a 2010-2013 TV. It is controlled over that port and shows a short Allow prompt the first time.")
+	}
+	if info == nil && !open[55000] && open[8080] && (open[8000] || open[7676] || open[9197]) {
+		h = append(h, "Looks like a 2014-2015 (H/J series) TV: it uses encrypted PIN pairing on port 8080, which RTV Remote does not support.")
+	}
+	if info != nil {
+		dev, _ := info["device"].(map[string]any)
+		model := fmt.Sprint(dev["modelName"])
+		if y := discovery.ModelYear(model, fmt.Sprint(dev["model"])); y == 2014 || y == 2015 {
+			h = append(h, fmt.Sprintf("Model %s is from %d (H/J series): encrypted pairing, not supported.", model, y))
+		}
+		if fmt.Sprint(dev["TokenAuthSupport"]) == "true" && !open[8002] {
+			h = append(h, "The TV needs the secure port 8002 (token auth) but it is closed. Turn the TV fully on; if it stays closed, check IP Remote / Power On with Mobile in network settings.")
+		}
+	}
+	groups := map[string][]tv.RemoteAttempt{}
+	var order []string
+	for _, a := range ws {
+		if _, ok := groups[a.Outcome]; !ok {
+			order = append(order, a.Outcome)
+		}
+		groups[a.Outcome] = append(groups[a.Outcome], a)
+	}
+	for _, outcome := range order {
+		as := groups[outcome]
+		names := make([]string, len(as))
+		for i, a := range as {
+			names[i] = a.Endpoint
+		}
+		who := strings.Join(names, " and ")
+		switch outcome {
+		case tv.OutcomeUnauthorized:
+			h = append(h, who+" answered UNAUTHORIZED without asking: set Settings > General > External Device Manager > Device Connection Manager > Access Notification to First time only, and remove RTV Remote from Device List (or set it to Allow).")
+		case tv.OutcomeTLS:
+			h = append(h, fmt.Sprintf("%s failed during the TLS handshake (%s). Send this screenshot.", who, as[0].Detail))
+		case tv.OutcomeConnected:
+			h = append(h, who+" accepted the new remote at once (no prompt needed).")
+		case tv.OutcomeSilent:
+			h = append(h, who+" accepted the connection and stayed silent, which is what a TV does while its Allow prompt is on screen. Look at the TV; if there is no prompt, Access Notification is Off or RTV Remote is Denied in the Device List.")
+		case tv.OutcomeTimeout:
+			h = append(h, who+" showed its Allow prompt and gave up waiting. Choose Allow with the TV's own remote within 30 seconds.")
+		case tv.OutcomeRejected:
+			h = append(h, fmt.Sprintf("%s rejected the WebSocket upgrade (HTTP %d).", who, as[0].HTTPStatus))
+		case tv.OutcomeClosed, tv.OutcomeError:
+			h = append(h, fmt.Sprintf("%s: %s", who, as[0].Detail))
+		}
+	}
+	if saved != nil && len(saved.LastPair) > 0 {
+		last := saved.LastPair[len(saved.LastPair)-1]
+		h = append(h, fmt.Sprintf("Last pairing ended with %s on %s.", strings.ToUpper(last.Outcome), last.Endpoint))
+	}
+	if len(h) == 0 {
+		h = append(h, "Nothing obviously wrong. Send this screenshot together with the TV model and year.")
+	}
+	return h
+}
+
+func checkPorts(ctx context.Context, ip string) []portResult {
+	out := make([]portResult, len(diagPorts))
+	var wg sync.WaitGroup
+	for i, p := range diagPorts {
+		wg.Add(1)
+		go func(i int, port int) {
+			defer wg.Done()
+			res := portResult{Port: port}
+			start := time.Now()
+			d := net.Dialer{Timeout: portTimeout}
+			conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, fmt.Sprint(port)))
+			if err != nil {
+				res.Err = shortErr(err)
+			} else {
+				_ = conn.Close()
+				res.Open = true
+				res.Latency = time.Since(start)
+			}
+			out[i] = res
+		}(i, p)
+	}
+	wg.Wait()
+	return out
+}
+
+func fetchREST(ctx context.Context, ip string) []restResult {
+	urls := discovery.RESTInfoURLs(ip)
+	out := make([]restResult, len(urls))
+	var wg sync.WaitGroup
+	for i, u := range urls {
+		wg.Add(1)
+		go func(i int, u string) {
+			defer wg.Done()
+			res := restResult{URL: u}
+			rctx, cancel := context.WithTimeout(ctx, restTimeout)
+			defer cancel()
+			req, err := http.NewRequestWithContext(rctx, http.MethodGet, u, nil)
+			if err == nil {
+				var resp *http.Response
+				resp, err = discovery.RESTClient(restTimeout).Do(req)
+				if err == nil {
+					defer func() { _ = resp.Body.Close() }()
+					res.Status = resp.StatusCode
+					res.Body, _ = io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+					var m map[string]any
+					if json.Unmarshal(res.Body, &m) == nil {
+						res.Info = m
+					}
+				}
+			}
+			if err != nil {
+				res.Err = shortErr(err)
+			}
+			out[i] = res
+		}(i, u)
+	}
+	wg.Wait()
+	return out
+}
+
+func prettyTruncate(raw []byte) string {
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, []byte(tv.MaskToken(string(raw))), "", "  "); err != nil {
+		return truncate(string(raw), maxRESTBytes)
+	}
+	return truncate(buf.String(), maxRESTBytes)
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "\n…(truncated)"
+}
+
+var errPrefixRe = regexp.MustCompile(`^(?:\w+ "[^"]*": )?(?:dial tcp [^ ]+: )?(?:connect: )?`)
+
+func shortErr(err error) string {
+	return errPrefixRe.ReplaceAllString(tv.MaskToken(err.Error()), "")
+}
+
+func yearText(model, code string) string {
+	if y := discovery.ModelYear(model, code); y != 0 {
+		return fmt.Sprintf("year %d", y)
+	}
+	return "year unknown"
+}
+
+func restLabel(url string) string {
+	switch {
+	case strings.HasPrefix(url, "https://"):
+		return "https:8002"
+	default:
+		return "http:8001"
+	}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func sameSubnet24(tvIP net.IP, phone string) bool {
+	p := net.ParseIP(phone).To4()
+	t := tvIP.To4()
+	return p != nil && t != nil && bytes.Equal(p[:3], t[:3])
+}
+
+func wrap(s string, width int) []string {
+	var lines []string
+	cur := ""
+	for _, w := range strings.Fields(s) {
+		if cur != "" && len(cur)+1+len(w) > width {
+			lines = append(lines, cur)
+			cur = w
+			continue
+		}
+		if cur != "" {
+			cur += " "
+		}
+		cur += w
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	return lines
+}

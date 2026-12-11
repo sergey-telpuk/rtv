@@ -217,6 +217,11 @@
           <button type="submit" class="btn btn-primary">Connect</button>
         </form>
         <p class="sheet-text tv-ip-help">The IP is in the TV menu: Settings → General → Network → Network Status → IP Settings.</p>
+        <div class="sheet-actions">
+          <span class="sheet-text tv-diag-help">TV not pairing?</span>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-ghost" id="tvDiagBtn">Diagnostics</button>
+        </div>
       </div>
       <div class="tv-step" id="tvStepPair" hidden>
         <div class="pair-art" aria-hidden="true">
@@ -227,8 +232,19 @@
         <div class="sheet-actions">
           <button type="button" class="btn btn-ghost" id="pairBackBtn">Choose another TV</button>
           <span class="spacer"></span>
+          <button type="button" class="btn btn-ghost" id="pairDiagBtn" hidden>Diagnostics</button>
           <button type="button" class="btn btn-primary" id="pairRetryBtn" hidden>Try again</button>
         </div>
+      </div>
+      <div class="tv-step" id="tvStepDiag" hidden>
+        <p class="sheet-text" id="diagIntro">Send a screenshot of this page to the developer.</p>
+        <div class="sheet-actions">
+          <button type="button" class="btn btn-ghost" id="diagBackBtn">Back</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-ghost" id="diagRunBtn">Run again</button>
+          <button type="button" class="btn btn-primary" id="diagCopyBtn" disabled>Copy</button>
+        </div>
+        <pre class="diag-text" id="diagText" aria-live="polite"></pre>
       </div>
     </div>
   </dialog>

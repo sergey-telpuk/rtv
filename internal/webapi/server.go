@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sergey-telpuk/rtv/internal/diagnose"
 	"github.com/sergey-telpuk/rtv/internal/discovery"
 	"github.com/sergey-telpuk/rtv/internal/remoteapp"
 	"github.com/sergey-telpuk/rtv/internal/tv"
@@ -54,6 +55,7 @@ type TVSetup interface {
 	Discover(ctx context.Context) ([]discovery.Device, error)
 	Select(ctx context.Context, ip string) (remoteapp.TVInfo, error)
 	Pair(ctx context.Context) (remoteapp.TVInfo, error)
+	Diagnose(ctx context.Context, ip string) (diagnose.Report, error)
 }
 
 // Server serves the remote control web UI and its JSON API.
@@ -105,6 +107,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /api/tv/discover", s.requireAuth(s.handleTVDiscover))
 		mux.HandleFunc("POST /api/tv/select", s.requireAuth(s.handleTVSelect))
 		mux.HandleFunc("POST /api/tv/pair", s.requireAuth(s.handleTVPair))
+		mux.HandleFunc("POST /api/tv/diagnose", s.requireAuth(s.handleTVDiagnose))
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

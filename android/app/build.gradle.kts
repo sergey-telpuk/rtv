@@ -10,6 +10,7 @@ val goAbis = mapOf(
     "x86_64" to mapOf("GOARCH" to "amd64"),
     "x86" to mapOf("GOARCH" to "386"),
 )
+val appVersion = (findProperty("rtvVersion") as String?)?.removePrefix("v") ?: "0.2.1"
 val repoRoot = rootDir.parentFile
 val goLibsDir = layout.buildDirectory.dir("go-jni")
 val goBuildTasks = goAbis.map { (abi, goEnv) ->
@@ -18,15 +19,15 @@ val goBuildTasks = goAbis.map { (abi, goEnv) ->
         workingDir = repoRoot
         inputs.files(fileTree(repoRoot) { include("go.mod", "go.sum", "cmd/**", "internal/**", "web/**") })
             .withPropertyName("goSources")
+        inputs.property("version", appVersion)
         outputs.file(out)
         environment("CGO_ENABLED", "0")
         environment("GOOS", "linux")
         goEnv.forEach { (k, v) -> environment(k, v) }
-        commandLine("go", "build", "-trimpath", "-ldflags=-s -w", "-o", out.get().asFile.absolutePath, "./cmd/rtv-app")
+        commandLine("go", "build", "-trimpath", "-ldflags=-s -w -X github.com/sergey-telpuk/rtv/internal/version.Version=$appVersion", "-o", out.get().asFile.absolutePath, "./cmd/rtv-app")
     }
 }
 
-val appVersion = (findProperty("rtvVersion") as String?)?.removePrefix("v") ?: "0.2.0"
 val appVersionCode = appVersion.split(".").map { it.takeWhile(Char::isDigit).ifEmpty { "0" }.toInt() }
     .let { (it + listOf(0, 0, 0)).take(3) }
     .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }

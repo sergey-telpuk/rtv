@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/sergey-telpuk/rtv/internal/diagnose"
 	"github.com/sergey-telpuk/rtv/internal/discovery"
+	"github.com/sergey-telpuk/rtv/internal/lan"
 	"github.com/sergey-telpuk/rtv/internal/tv"
 )
 
@@ -20,9 +23,12 @@ const (
 	// AppName is what the TV shows in its "Allow" prompt and device list.
 	AppName = "RTV Remote"
 
-	pairTimeout = 45 * time.Second
+	// pairTimeout covers the TV's own ~30 s prompt on wss:8002 plus a try of ws:8001.
+	pairTimeout = 80 * time.Second
 	configFile  = "tv.json"
 	tokenFile   = "tv_token"
+	// pairedFile marks a TV that accepted the remote without handing out a token.
+	pairedFile = "tv_paired"
 )
 
 // TVInfo describes the selected TV.
@@ -37,8 +43,10 @@ type Manager struct {
 	dir        string
 	controller *tv.SwitchableController
 
-	mu     sync.Mutex
-	device *discovery.Device
+	mu       sync.Mutex
+	device   *discovery.Device
+	driver   tv.Controller
+	lastPair []tv.RemoteAttempt
 }
 
 // New loads the saved TV from dir, if any.
@@ -79,8 +87,11 @@ func (m *Manager) paired(d discovery.Device) bool {
 	if d.Driver == discovery.DriverSamsungLegacy {
 		return true
 	}
-	data, err := os.ReadFile(filepath.Join(m.dir, tokenFile))
-	return err == nil && len(data) > 0
+	if data, err := os.ReadFile(filepath.Join(m.dir, tokenFile)); err == nil && len(data) > 0 {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(m.dir, pairedFile))
+	return err == nil
 }
 
 // Discover lists the TVs on the network.
@@ -100,6 +111,7 @@ func (m *Manager) Select(ctx context.Context, ip string) (TVInfo, error) {
 	m.mu.Unlock()
 	if changed {
 		_ = os.Remove(filepath.Join(m.dir, tokenFile))
+		_ = os.Remove(filepath.Join(m.dir, pairedFile))
 	}
 	if err := m.use(d); err != nil {
 		return TVInfo{}, err
@@ -118,10 +130,78 @@ func (m *Manager) Select(ctx context.Context, ip string) (TVInfo, error) {
 func (m *Manager) Pair(ctx context.Context) (TVInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, pairTimeout)
 	defer cancel()
-	if err := m.controller.Pair(ctx); err != nil {
+	m.mu.Lock()
+	driver := m.driver
+	m.mu.Unlock()
+	err := m.controller.Pair(ctx)
+
+	m.mu.Lock()
+	switched := m.driver != driver
+	if !switched {
+		m.lastPair = nil
+		if tracer, ok := driver.(tv.PairTracer); ok {
+			m.lastPair = tracer.PairTrace()
+		} else if pe := (*tv.PairError)(nil); errors.As(err, &pe) {
+			m.lastPair = pe.Attempts
+		}
+	}
+	m.mu.Unlock()
+	if switched {
+		return m.Current(), errors.New("A different TV was chosen while pairing.")
+	}
+	if err != nil {
 		return m.Current(), err
 	}
+	m.rememberPairing(driver)
 	return m.Current(), nil
+}
+
+// rememberPairing saves the channel that worked and marks the TV as paired.
+func (m *Manager) rememberPairing(driver tv.Controller) {
+	_ = os.WriteFile(filepath.Join(m.dir, pairedFile), nil, 0o600)
+	sc, ok := driver.(*tv.SamsungController)
+	if !ok {
+		return
+	}
+	ep := sc.Endpoint()
+	m.mu.Lock()
+	var d discovery.Device
+	changed := false
+	if m.device != nil && m.device.UseTLS != ep.TLS {
+		m.device.UseTLS = ep.TLS
+		changed = true
+	}
+	if m.device != nil {
+		d = *m.device
+	}
+	m.mu.Unlock()
+	if changed {
+		if data, err := json.MarshalIndent(d, "", "  "); err == nil {
+			_ = os.WriteFile(filepath.Join(m.dir, configFile), data, 0o600)
+		}
+	}
+}
+
+// Diagnose reports what the TV at ip (default: the chosen TV) answers on its ports and remote channel.
+func (m *Manager) Diagnose(ctx context.Context, ip string) (diagnose.Report, error) {
+	m.mu.Lock()
+	var saved *diagnose.Saved
+	if m.device != nil && (ip == "" || ip == m.device.IP) {
+		ip = m.device.IP
+		saved = &diagnose.Saved{Name: m.device.Name, Driver: m.device.Driver, LastPair: m.lastPair}
+		saved.Endpoint = "ws:8001"
+		if m.device.UseTLS {
+			saved.Endpoint = "wss:8002"
+		}
+	}
+	m.mu.Unlock()
+	if ip == "" {
+		return diagnose.Report{}, tv.ErrNoTV
+	}
+	if saved != nil {
+		saved.Paired = m.Current().Paired
+	}
+	return diagnose.Run(ctx, ip, saved), nil
 }
 
 func (m *Manager) use(d discovery.Device) error {
@@ -131,7 +211,13 @@ func (m *Manager) use(d discovery.Device) error {
 	)
 	switch d.Driver {
 	case discovery.DriverSamsungLegacy:
-		c, err = tv.NewSamsungLegacyController(tv.SamsungLegacyConfig{Host: d.IP, AppName: AppName})
+		cfg := tv.SamsungLegacyConfig{Host: d.IP, AppName: AppName}
+		if local, lerr := lan.Address(net.JoinHostPort(d.IP, "55000")); lerr == nil {
+			cfg.LocalIP = local.String()
+		}
+		c, err = tv.NewSamsungLegacyController(cfg)
+	case discovery.DriverSamsungEncrypted:
+		c = tv.EncryptedTV{}
 	default:
 		c, err = tv.NewSamsungController(tv.SamsungConfig{
 			Host:             d.IP,
@@ -140,6 +226,7 @@ func (m *Manager) use(d discovery.Device) error {
 			TokenFile:        filepath.Join(m.dir, tokenFile),
 			MAC:              d.MAC,
 			HandshakeTimeout: pairTimeout,
+			Fallback:         true,
 		})
 	}
 	if err != nil {
@@ -148,6 +235,8 @@ func (m *Manager) use(d discovery.Device) error {
 	m.controller.Set(c)
 	m.mu.Lock()
 	m.device = &d
+	m.driver = c
+	m.lastPair = nil
 	m.mu.Unlock()
 	return nil
 }

@@ -861,6 +861,27 @@ body.in-app .screen-message { justify-content: flex-end; padding-bottom: 9%; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(91, 140, 255, .25); } }
 .pair-title { margin: 0; font-size: 16px; text-align: center; }
 .pair-text { text-align: center; }
+.tv-diag-help { font-size: 12px; }
+.diag-text {
+  margin: 0;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .1);
+  background: #070a10;
+  color: #d5deef;
+  font: 10.5px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", "Droid Sans Mono", monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.diag-text.busy { color: var(--muted); }
+.sheet-search.is-diag { width: calc(100% - 8px); max-height: calc(100% - 8px); }
+.is-diag .sheet-body { padding: 12px; }
+.is-diag .diag-text { font-size: 10px; padding: 8px; }
+.is-diag .sheet-text { font-size: 12px; line-height: 1.4; }
+.sheet-search .sheet-body { overflow-y: auto; }
 .tv-step[hidden] { display: none; }
 .tv-step { display: flex; flex-direction: column; gap: 12px; }
 

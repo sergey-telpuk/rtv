@@ -16,7 +16,10 @@ import (
 	webui "github.com/sergey-telpuk/rtv/web"
 )
 
-const discoverTimeout = 12 * time.Second
+const (
+	discoverTimeout = 12 * time.Second
+	diagnoseTimeout = 40 * time.Second
+)
 
 // appIndexHTML is index.html without the Telegram script (which would load from the internet on
 // every start) and marked for the app layout.
@@ -79,18 +82,49 @@ func (s *Server) handleTVPair(w http.ResponseWriter, r *http.Request) {
 	info, err := s.cfg.Setup.Pair(r.Context())
 	if err != nil {
 		s.logger.Warn("tv pairing failed", "error", err)
-		msg := err.Error()
+		kind, msg := "error", err.Error()
+		var pe *tv.PairError
 		switch {
 		case errors.Is(err, tv.ErrNoTV):
 			msg = "Choose your TV first."
-		case errors.Is(err, context.DeadlineExceeded) || strings.Contains(msg, "timeout") || strings.Contains(msg, "timed out"):
-			msg = "The TV did not answer in time. Choose Allow on the TV screen when it asks, then try again."
-		case strings.Contains(msg, "rejected"):
-			msg = "The TV refused the connection. Try again and choose Allow on the TV screen."
+		case errors.Is(err, tv.ErrEncryptedTV):
+			kind = "unsupported"
+		case errors.As(err, &pe):
+			kind = pe.Kind
+			for _, a := range pe.Attempts {
+				s.logger.Warn("tv pairing attempt", "endpoint", a.Endpoint, "outcome", a.Outcome, "detail", a.Detail, "events", a.Events, "ms", a.ElapsedMS)
+			}
+		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+			kind = tv.OutcomeTimeout
+			msg = "The TV did not answer in time. Keep the TV on, choose Allow on its screen when it asks, then try again."
 		}
-		writeError(w, http.StatusBadGateway, msg)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": msg, "kind": kind})
 		return
 	}
 	s.logger.Info("tv paired")
 	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleTVDiagnose(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IP string `json:"ip"`
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxKeyBodyBytes)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid JSON body.")
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), diagnoseTimeout)
+	defer cancel()
+	report, err := s.cfg.Setup.Diagnose(ctx, strings.TrimSpace(req.IP))
+	if err != nil {
+		msg := err.Error()
+		if errors.Is(err, tv.ErrNoTV) {
+			msg = "Choose your TV or enter its IP address first."
+		}
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
 }
