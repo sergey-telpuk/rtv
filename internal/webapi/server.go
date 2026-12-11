@@ -15,6 +15,7 @@ import (
 	"github.com/sergey-telpuk/rtv/internal/diagnose"
 	"github.com/sergey-telpuk/rtv/internal/discovery"
 	"github.com/sergey-telpuk/rtv/internal/remoteapp"
+	"github.com/sergey-telpuk/rtv/internal/timer"
 	"github.com/sergey-telpuk/rtv/internal/tv"
 	"github.com/sergey-telpuk/rtv/internal/youtube"
 	webui "github.com/sergey-telpuk/rtv/web"
@@ -50,6 +51,13 @@ type Config struct {
 	// Setup enables the Android app's TV discovery and pairing API (/api/tv…) and serves the UI
 	// without the Telegram script.
 	Setup TVSetup
+	// DataDir enables the app features that keep files (timer, history, viewing time, media sharing).
+	// It requires Setup.
+	DataDir string
+	// DebugTimerScale speeds the timer up (RTV_TIMER_SCALE=60: one "minute" lasts a second); verification only.
+	DebugTimerScale string
+	// DebugUsageInterval overrides the viewing-time check interval; verification only.
+	DebugUsageInterval time.Duration
 }
 
 // TVSetup finds, selects and pairs the TV in the Android remote app.
@@ -76,6 +84,8 @@ type Server struct {
 	launchSig  string
 	launchAt   time.Time
 	launchLast tv.KeyEvent
+
+	feat *features
 }
 
 // New creates a web UI server bound to the given controller.
@@ -91,7 +101,11 @@ func New(cfg Config, controller *tv.ObservableController, logger *slog.Logger) *
 		allowed[id] = struct{}{}
 	}
 	cfg.AllowedUsers = allowed
-	return &Server{cfg: cfg, tv: controller, logger: logger, now: time.Now}
+	s := &Server{cfg: cfg, tv: controller, logger: logger, now: time.Now}
+	if cfg.Setup != nil && cfg.DataDir != "" {
+		s.feat = newFeatures(s)
+	}
+	return s
 }
 
 // Handler returns the HTTP handler with static files and API routes.
@@ -123,6 +137,9 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /api/tv/pin/start", s.requireAuth(s.handleTVPinStart))
 		mux.HandleFunc("POST /api/tv/pin", s.requireAuth(s.handleTVPinSubmit))
 		mux.HandleFunc("POST /api/tv/diagnose", s.requireAuth(s.handleTVDiagnose))
+		if s.feat != nil {
+			s.registerFeatures(mux)
+		}
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +163,7 @@ func (s *Server) applyCORS(w http.ResponseWriter, r *http.Request) bool {
 	h.Set("Access-Control-Allow-Origin", origin)
 	h.Add("Vary", "Origin")
 	if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
-		h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Telegram-Init-Data")
 		h.Set("Access-Control-Max-Age", "600")
 		w.WriteHeader(http.StatusNoContent)
@@ -175,6 +192,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 // Serve serves HTTP on ln until ctx is cancelled.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	s.startBackground(ctx)
 	srv := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -289,6 +307,8 @@ type stateResponse struct {
 	Key   string          `json:"key,omitempty"`
 	App   string          `json:"app,omitempty"`
 	Label string          `json:"label,omitempty"`
+	// Note explains how a Power press went, without claiming the TV switched off.
+	Note string `json:"note,omitempty"`
 }
 
 func (s *Server) snapshot(seq uint64) stateResponse {
@@ -326,6 +346,7 @@ func (s *Server) eventSnapshot(ev tv.KeyEvent) stateResponse {
 	}
 	resp.Key = string(ev.Key)
 	resp.Label = tv.KeyLabel(ev.Key)
+	resp.Note = ev.Note
 	return resp
 }
 
@@ -403,6 +424,11 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 		App     string `json:"app"`
 		VideoID string `json:"videoId"`
 		Title   string `json:"title"`
+		// Metadata from the search result, kept for the history.
+		Channel     string `json:"channel"`
+		Thumbnail   string `json:"thumbnail"`
+		Duration    string `json:"duration"`
+		DurationSec int    `json:"durationSec"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxKeyBodyBytes)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON body.")
@@ -414,6 +440,10 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := tv.LaunchOptions{VideoID: strings.TrimSpace(req.VideoID), Title: truncate(strings.TrimSpace(req.Title), maxTitleLength)}
+	meta := launchMeta{Channel: strings.TrimSpace(req.Channel), Thumbnail: strings.TrimSpace(req.Thumbnail), DurationSec: req.DurationSec}
+	if meta.DurationSec <= 0 {
+		meta.DurationSec = parseDuration(req.Duration)
+	}
 	if opts.VideoID != "" && (app != tv.AppYouTube || !tv.ValidYouTubeID(opts.VideoID)) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid video ID %q.", req.VideoID))
 		return
@@ -425,7 +455,7 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxKey{}).(int64)
 
 	// A client resend (double tap, WebView retry) must not launch twice: replay the first answer.
-	sig := app.ID + "|" + opts.VideoID
+	sig := app.Name + "|" + opts.VideoID
 	s.launchMu.Lock()
 	defer s.launchMu.Unlock()
 	if s.launchSig == sig && s.now().Sub(s.launchAt) < launchDedupWindow {
@@ -444,6 +474,7 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.launchSig, s.launchAt, s.launchLast = sig, s.now(), ev
+	s.recordLaunch(app, opts, meta)
 	s.logger.Info("web UI launched app", "app", app.Name, "video_id", opts.VideoID, "user_id", userID)
 	writeJSON(w, http.StatusOK, s.eventSnapshot(ev))
 }
@@ -511,6 +542,13 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var timerEvents <-chan timer.Event
+	if s.feat != nil {
+		ch, unsub := s.feat.timer.Subscribe()
+		defer unsub()
+		timerEvents = ch
+	}
+
 	heartbeat := time.NewTicker(sseHeartbeat)
 	defer heartbeat.Stop()
 
@@ -522,6 +560,15 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if err := send(s.eventSnapshot(ev)); err != nil {
 				return
 			}
+		case tev := <-timerEvents:
+			data, err := json.Marshal(map[string]any{"kind": tev.Kind, "state": tev.State})
+			if err != nil {
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "event: timer\ndata: %s\n\n", data); err != nil {
+				return
+			}
+			flusher.Flush()
 		case <-heartbeat.C:
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return

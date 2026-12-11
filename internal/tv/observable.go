@@ -93,6 +93,14 @@ func (o *ObservableController) SendText(ctx context.Context, text string, commit
 	return SendText(ctx, o.inner, text, commit)
 }
 
+// LastPowerNote explains the last Power press, "" when the driver gives none.
+func (o *ObservableController) LastPowerNote() string {
+	if n, ok := o.inner.(PowerNoter); ok {
+		return n.LastPowerNote()
+	}
+	return ""
+}
+
 // Capabilities reports what the wrapped controller can do.
 func (o *ObservableController) Capabilities() Capabilities { return CapabilitiesOf(o.inner) }
 

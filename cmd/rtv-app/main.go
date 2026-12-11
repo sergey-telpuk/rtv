@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -84,6 +85,10 @@ func main() {
 		AllowedUsers: map[int64]struct{}{appUserID: {}},
 		YouTube:      youtube.NewClient(os.Getenv("YOUTUBE_API_KEY")),
 		Setup:        manager,
+
+		DataDir:            *dataDir,
+		DebugTimerScale:    os.Getenv("RTV_TIMER_SCALE"),
+		DebugUsageInterval: usageInterval(),
 	}, observable, logger)
 
 	if cur := manager.Current(); cur.Configured {
@@ -96,4 +101,13 @@ func main() {
 		logger.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+// usageInterval lets verification shorten the viewing-time check interval (RTV_USAGE_INTERVAL_MS).
+func usageInterval() time.Duration {
+	ms, err := strconv.Atoi(os.Getenv("RTV_USAGE_INTERVAL_MS"))
+	if err != nil || ms <= 0 {
+		return 0
+	}
+	return time.Duration(ms) * time.Millisecond
 }
