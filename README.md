@@ -117,7 +117,10 @@ Alternatively, point `WEBAPP_URL` straight at the Go app (`WEBAPP_URL=https://<y
 
 ### GitHub Pages setup
 
-The workflow tries to enable Pages automatically. If the first run fails at **Configure Pages**, enable it once in the repository: **Settings → Pages → Build and deployment → Source: GitHub Actions**, then re-run the workflow.
+Either Pages source works:
+
+- **GitHub Actions** (recommended): **Settings → Pages → Build and deployment → Source: GitHub Actions**. The workflow publishes `web/` as the site root.
+- **Deploy from a branch** (`main`, `/`): the whole repository is published, the UI is at `/rtv/web/`, and the root [`index.html`](index.html) redirects there (keeping the query string and the Telegram init data hash). The workflow's deploy step fails in this mode and can be ignored.
 
 ---
 
