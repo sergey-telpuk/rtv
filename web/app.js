@@ -1159,6 +1159,11 @@
     } catch (_) { /* the next event brings the state */ }
   }
 
+  window.rtvTimerChanged = async () => {
+    if (!appMode || !backend) return;
+    try { setTimerState(await backend.getJSON('api/timer')); } catch (_) { /* the next event brings the state */ }
+  };
+
   async function startTimer(minutes, mode, title) {
     if (!appMode || !backend) return false;
     try {
@@ -1349,6 +1354,7 @@
   }
 
   window.rtvMediaPicked = (info) => {
+    if (info && info.error) { setCastStatus(String(info.error), true); return; }
     if (!info || !info.name) return;
     castFileByName(String(info.name));
   };
