@@ -244,6 +244,9 @@ func Run(ctx context.Context, ip string, saved *Saved) Report {
 		line("  description     %s", dial.DescriptionURL)
 	}
 	line("  Application-URL %s", orDash(dial.ApplicationURL))
+	if saved != nil {
+		line("  saved dialURL   %s", orDash(saved.DIALAppURL))
+	}
 	if dial.YouTubeURL != "" {
 		if dial.YouTubeError != "" {
 			line("  GET %s -> %s", dial.YouTubeURL, dial.YouTubeError)

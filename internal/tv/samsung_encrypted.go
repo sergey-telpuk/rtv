@@ -53,8 +53,12 @@ type SamsungEncryptedConfig struct {
 	SessionFile string
 	MAC         string
 	DIALURL     string
-	Timeout     time.Duration
-	Dialer      *websocket.Dialer
+	// ResolveDIAL finds the DIAL Application-URL on the first launch when DIALURL is empty.
+	ResolveDIAL DIALResolver
+	// OnDIALResolved is called when a launch learns a (new) DIAL Application-URL.
+	OnDIALResolved func(appURL string)
+	Timeout        time.Duration
+	Dialer         *websocket.Dialer
 }
 
 type encryptedSession struct {
@@ -70,6 +74,7 @@ type SamsungEncryptedController struct {
 	cfg    SamsungEncryptedConfig
 	client *http.Client
 	dialer *websocket.Dialer
+	yt     *dialLauncher
 
 	mu             sync.Mutex
 	writeMu        sync.Mutex
@@ -114,6 +119,7 @@ func NewSamsungEncryptedController(cfg SamsungEncryptedConfig) (*SamsungEncrypte
 		cfg:    cfg,
 		client: &http.Client{Timeout: cfg.Timeout},
 		dialer: dialer,
+		yt:     newDIALLauncher(cfg.Host, cfg.DIALURL, cfg.ResolveDIAL, cfg.OnDIALResolved),
 	}
 	s.loadSession()
 	return s, nil
@@ -600,10 +606,10 @@ func (s *SamsungEncryptedController) SendKey(ctx context.Context, key Key) error
 				return nil
 			}
 		}
-		return err
+		return orsayConnectError(key, err)
 	}
 
-	frame, err := smartcrypto.FormatKeyCommand(s.ctxKey, s.sessionID, s.cfg.AppID, string(key))
+	frame, err := smartcrypto.FormatKeyCommand(s.ctxKey, s.sessionID, s.cfg.AppID, OrsayKeyCode(key))
 	if err != nil {
 		return fmt.Errorf("encrypt key %s: %w", key, err)
 	}
@@ -622,34 +628,19 @@ func (s *SamsungEncryptedController) SendKey(ctx context.Context, key Key) error
 	return nil
 }
 
-// LaunchApp launches YouTube via DIAL when a DIAL Application-URL is known.
+// LaunchApp launches YouTube via DIAL.
 func (s *SamsungEncryptedController) LaunchApp(ctx context.Context, app App, opts LaunchOptions) error {
-	if s.cfg.DIALURL == "" || app != AppYouTube {
-		return fmt.Errorf("%w (2014–2015 encrypted TV requires DIAL support for YouTube)", ErrAppLaunchUnsupported)
+	if app != AppYouTube {
+		return ErrAppLaunchUnsupported
 	}
-	endpoint := strings.TrimRight(s.cfg.DIALURL, "/") + "/YouTube"
-	var body io.Reader
-	if opts.VideoID != "" {
-		body = strings.NewReader("v=" + opts.VideoID)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
-	if err != nil {
-		return err
-	}
-	if opts.VideoID != "" {
-		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("launch %s via DIAL: %w", app.Name, err)
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	_ = resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("DIAL %s returned %s", app.Name, resp.Status)
-	}
-	return nil
+	return s.yt.LaunchYouTube(ctx, opts)
 }
+
+// DIALAppURL returns the DIAL Application-URL used for YouTube, "" when not resolved yet.
+func (s *SamsungEncryptedController) DIALAppURL() string { return s.yt.AppURL() }
+
+// SetDIALAppURL records a DIAL Application-URL found at select/pair time.
+func (s *SamsungEncryptedController) SetDIALAppURL(u string) { s.yt.SetAppURL(u) }
 
 func (s *SamsungEncryptedController) closeConnLocked() {
 	if s.conn != nil {

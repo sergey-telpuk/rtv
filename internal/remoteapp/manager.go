@@ -132,6 +132,9 @@ func (m *Manager) Verify(ctx context.Context) TVInfo {
 		}
 	}
 	m.mu.Unlock()
+	if err == nil {
+		m.resolveDIALInBackground()
+	}
 	return m.Current()
 }
 
@@ -202,6 +205,7 @@ func (m *Manager) Pair(ctx context.Context) (TVInfo, error) {
 		return m.Current(), err
 	}
 	m.rememberPairing(driver)
+	m.resolveDIALInBackground()
 	return m.Current(), nil
 }
 
@@ -248,6 +252,7 @@ func (m *Manager) SubmitPIN(ctx context.Context, pin string) (TVInfo, error) {
 		return m.Current(), err
 	}
 	_ = os.WriteFile(filepath.Join(m.dir, pairedFile), nil, 0o600)
+	m.resolveDIALInBackground()
 	return m.Current(), nil
 }
 
@@ -275,6 +280,54 @@ func (m *Manager) rememberPairing(driver tv.Controller) {
 			_ = os.WriteFile(filepath.Join(m.dir, configFile), data, 0o600)
 		}
 	}
+}
+
+func (m *Manager) dialResolver(ip string) tv.DIALResolver {
+	return func(ctx context.Context) string { return discovery.ResolveDIALURL(ctx, ip) }
+}
+
+// dialSaver persists a DIAL Application-URL learned after selection into tv.json.
+func (m *Manager) dialSaver(ip string) func(string) {
+	return func(appURL string) {
+		m.mu.Lock()
+		if m.device == nil || m.device.IP != ip || m.device.DIALURL == appURL {
+			m.mu.Unlock()
+			return
+		}
+		m.device.DIALURL = appURL
+		d := *m.device
+		m.mu.Unlock()
+		if data, err := json.MarshalIndent(d, "", "  "); err == nil {
+			_ = os.WriteFile(filepath.Join(m.dir, configFile), data, 0o600)
+		}
+	}
+}
+
+// resolveDIALInBackground fills in a missing DIAL Application-URL once the TV is paired, so
+// YouTube works even for TVs saved by an older version.
+func (m *Manager) resolveDIALInBackground() {
+	m.mu.Lock()
+	driver := m.driver
+	empty := m.device != nil && m.device.DIALURL == ""
+	ip := ""
+	if m.device != nil {
+		ip = m.device.IP
+	}
+	m.mu.Unlock()
+	if !empty {
+		return
+	}
+	setter, ok := driver.(interface{ SetDIALAppURL(string) })
+	if !ok {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if u := discovery.ResolveDIALURL(ctx, ip); u != "" {
+			setter.SetDIALAppURL(u)
+		}
+	}()
 }
 
 // Diagnose reports what the TV at ip (default: the chosen TV) answers on its ports and remote channel.
@@ -326,6 +379,9 @@ func (m *Manager) use(d discovery.Device) error {
 			AppName:     AppName,
 			DIALAppURL:  d.DIALURL,
 			PairTimeout: 45 * time.Second,
+
+			ResolveDIAL:    m.dialResolver(d.IP),
+			OnDIALResolved: m.dialSaver(d.IP),
 		}
 		if local, lerr := lan.Address(net.JoinHostPort(d.IP, "55000")); lerr == nil {
 			cfg.LocalIP = local.String()
@@ -337,6 +393,9 @@ func (m *Manager) use(d discovery.Device) error {
 			SessionFile: filepath.Join(m.dir, encryptedFile),
 			MAC:         d.MAC,
 			DIALURL:     d.DIALURL,
+
+			ResolveDIAL:    m.dialResolver(d.IP),
+			OnDIALResolved: m.dialSaver(d.IP),
 		})
 	default:
 		c, err = tv.NewSamsungController(tv.SamsungConfig{

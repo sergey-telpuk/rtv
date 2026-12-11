@@ -469,24 +469,21 @@ type dialServiceXML struct {
 	State string `xml:"state"`
 }
 
-// CheckDIALYouTube issues GET <Application-URL>/YouTube (falling back to port 80 and 8080)
-// and returns the HTTP status and DIAL state for diagnostics.
+// ResolveDIALURL looks up the DIAL Application-URL of the TV at ip via UPnP/SSDP, "" when none is advertised.
+func ResolveDIALURL(ctx context.Context, ip string) string {
+	_, dial := ProbeUPnPAndDIAL(ctx, ip, nil)
+	return dial.ApplicationURL
+}
+
+// CheckDIALYouTube issues GET <Application-URL>/YouTube, then the well-known fallback addresses,
+// and returns the first 2xx answer (or else the first answer) with its DIAL state for diagnostics.
 func CheckDIALYouTube(ctx context.Context, ip, appURL string) DIALInfo {
 	info := DIALInfo{ApplicationURL: strings.TrimSpace(appURL)}
-	var candidates []string
-	add := func(u string) {
-		if u != "" && !containsString(candidates, u) {
-			candidates = append(candidates, u)
-		}
-	}
-	if trimmed := strings.TrimRight(info.ApplicationURL, "/"); trimmed != "" {
-		add(trimmed + "/YouTube")
-	}
-	add(fmt.Sprintf("http://%s/ws/app/YouTube", net.JoinHostPort(ip, "80")))
-	add(fmt.Sprintf("http://%s/ws/apps/YouTube", net.JoinHostPort(ip, "8080")))
+	candidates := tv.DIALYouTubeEndpoints(ip, info.ApplicationURL)
 
 	client := &http.Client{Timeout: upnpHTTPTimeout}
 	var lastErr string
+	found := false
 	for _, u := range candidates {
 		reqCtx, cancel := context.WithTimeout(ctx, upnpHTTPTimeout)
 		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u, nil)
@@ -499,15 +496,25 @@ func CheckDIALYouTube(ctx context.Context, ip, appURL string) DIALInfo {
 		if err != nil {
 			cancel()
 			lastErr = err.Error()
+			if !found && info.YouTubeURL == "" {
+				info.YouTubeError = err.Error()
+				info.YouTubeURL = u
+			}
 			continue
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 		_ = resp.Body.Close()
 		cancel()
 
+		if found && resp.StatusCode != http.StatusOK {
+			continue
+		}
 		info.YouTubeURL = u
 		info.YouTubeStatus = resp.Status
 		info.YouTubeStatusCode = resp.StatusCode
+		info.YouTubeError = ""
+		info.YouTubeState = ""
+		found = true
 		if resp.StatusCode == http.StatusOK && len(body) > 0 {
 			var svc dialServiceXML
 			dec := xml.NewDecoder(bytes.NewReader(body))
@@ -516,12 +523,13 @@ func CheckDIALYouTube(ctx context.Context, ip, appURL string) DIALInfo {
 				info.YouTubeState = strings.TrimSpace(svc.State)
 			}
 		}
-		return info
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return info
+		}
 	}
-	if len(candidates) > 0 {
-		info.YouTubeURL = candidates[0]
+	if !found {
+		info.YouTubeError = lastErr
 	}
-	info.YouTubeError = lastErr
 	return info
 }
 

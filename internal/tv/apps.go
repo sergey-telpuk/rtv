@@ -29,8 +29,8 @@ func AppBySlug(slug string) (App, bool) {
 	return app, ok
 }
 
-// ErrAppLaunchUnsupported is returned by drivers that cannot launch apps.
-var ErrAppLaunchUnsupported = errors.New("launching apps is not supported by this TV driver")
+// ErrAppLaunchUnsupported is returned when the TV or app cannot be launched remotely.
+var ErrAppLaunchUnsupported = errors.New("This TV can't open that app from the remote")
 
 // LaunchOptions carries optional parameters for an app launch.
 type LaunchOptions struct {

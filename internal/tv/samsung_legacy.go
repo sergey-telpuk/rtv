@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -33,14 +32,18 @@ var (
 
 // SamsungLegacyConfig configures the legacy Samsung Smart TV TCP remote driver (port 55000, C/D/E/F/H Orsay series).
 type SamsungLegacyConfig struct {
-	Host        string
-	Port        int
-	AppName     string
-	LocalIP     string
-	MAC         string
-	DIALAppURL  string
-	Timeout     time.Duration
-	PairTimeout time.Duration
+	Host       string
+	Port       int
+	AppName    string
+	LocalIP    string
+	MAC        string
+	DIALAppURL string
+	// ResolveDIAL finds the DIAL Application-URL on the first launch when DIALAppURL is empty.
+	ResolveDIAL DIALResolver
+	// OnDIALResolved is called when a launch learns a (new) DIAL Application-URL.
+	OnDIALResolved func(appURL string)
+	Timeout        time.Duration
+	PairTimeout    time.Duration
 }
 
 // LegacyFrame is a single framed reply read from TCP port 55000.
@@ -68,6 +71,7 @@ type LegacyHandshake struct {
 type SamsungLegacyController struct {
 	cfg           SamsungLegacyConfig
 	explicitLocal bool
+	yt            *dialLauncher
 
 	cancelMu   sync.Mutex
 	cancelPair context.CancelFunc
@@ -102,7 +106,11 @@ func NewSamsungLegacyController(cfg SamsungLegacyConfig) (*SamsungLegacyControll
 	if cfg.PairTimeout <= 0 {
 		cfg.PairTimeout = legacyPairWait
 	}
-	return &SamsungLegacyController{cfg: cfg, explicitLocal: explicitLocal}, nil
+	return &SamsungLegacyController{
+		cfg:           cfg,
+		explicitLocal: explicitLocal,
+		yt:            newDIALLauncher(cfg.Host, cfg.DIALAppURL, cfg.ResolveDIAL, cfg.OnDIALResolved),
+	}, nil
 }
 
 func (l *SamsungLegacyController) Name() string {
@@ -196,7 +204,7 @@ func (l *SamsungLegacyController) SendKey(ctx context.Context, key Key) error {
 	defer l.mu.Unlock()
 
 	if err := l.ensureConnLocked(ctx); err != nil {
-		return err
+		return orsayConnectError(key, err)
 	}
 	if err := l.writeKeyLocked(ctx, key); err != nil {
 		// Reconnect once if the TV closed the idle socket.
@@ -263,7 +271,7 @@ func (l *SamsungLegacyController) writeKeyLocked(ctx context.Context, key Key) e
 	_ = l.conn.SetWriteDeadline(deadline)
 	defer func() { _ = l.conn.SetWriteDeadline(time.Time{}) }()
 	if _, err := l.conn.Write(buildLegacyKeyPacket(key)); err != nil {
-		return fmt.Errorf("write legacy key packet (%s): %w", legacyKeyCode(key), err)
+		return fmt.Errorf("write legacy key packet (%s): %w", OrsayKeyCode(key), err)
 	}
 	return nil
 }
@@ -393,77 +401,19 @@ func ProbeLegacyHandshake(ctx context.Context, cfg SamsungLegacyConfig) LegacyHa
 	return hs
 }
 
-// LaunchApp launches YouTube on legacy Samsung TVs via DIAL (POST <Application-URL>/YouTube),
-// falling back to http://ip:80/ws/app/YouTube and http://ip:8080/ws/apps/YouTube.
+// LaunchApp launches YouTube on legacy Samsung TVs via DIAL.
 func (l *SamsungLegacyController) LaunchApp(ctx context.Context, app App, opts LaunchOptions) error {
 	if app != AppYouTube {
-		return fmt.Errorf("%w (legacy TVs only support YouTube via DIAL)", ErrAppLaunchUnsupported)
+		return ErrAppLaunchUnsupported
 	}
-
-	endpoints := l.dialYouTubeEndpoints()
-	client := &http.Client{Timeout: l.cfg.Timeout}
-	var httpErrs []string
-	var netErrs []string
-
-	for _, endpoint := range endpoints {
-		var body io.Reader
-		if opts.VideoID != "" {
-			body = strings.NewReader("v=" + opts.VideoID)
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
-		if err != nil {
-			netErrs = append(netErrs, fmt.Sprintf("%s: %v", endpoint, err))
-			continue
-		}
-		if opts.VideoID != "" {
-			req.Header.Set("Content-Type", "text/plain; charset=utf-8")
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			netErrs = append(netErrs, fmt.Sprintf("%s: %v", endpoint, err))
-			continue
-		}
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
-		_ = resp.Body.Close()
-
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return nil
-		}
-		detail := strings.TrimSpace(string(snippet))
-		if detail != "" {
-			httpErrs = append(httpErrs, fmt.Sprintf("DIAL %s returned HTTP %s (%s)", endpoint, resp.Status, detail))
-		} else {
-			httpErrs = append(httpErrs, fmt.Sprintf("DIAL %s returned HTTP %s", endpoint, resp.Status))
-		}
-	}
-
-	if len(httpErrs) > 0 {
-		return errors.New(strings.Join(httpErrs, "; "))
-	}
-	return fmt.Errorf("DIAL request failed (%s)", strings.Join(netErrs, "; "))
+	return l.yt.LaunchYouTube(ctx, opts)
 }
 
-func (l *SamsungLegacyController) dialYouTubeEndpoints() []string {
-	var out []string
-	add := func(u string) {
-		u = strings.TrimSpace(u)
-		if u == "" {
-			return
-		}
-		for _, existing := range out {
-			if existing == u {
-				return
-			}
-		}
-		out = append(out, u)
-	}
-	if appURL := strings.TrimRight(strings.TrimSpace(l.cfg.DIALAppURL), "/"); appURL != "" {
-		add(appURL + "/YouTube")
-	}
-	add(fmt.Sprintf("http://%s/ws/app/YouTube", net.JoinHostPort(l.cfg.Host, "80")))
-	add(fmt.Sprintf("http://%s/ws/apps/YouTube", net.JoinHostPort(l.cfg.Host, "8080")))
-	return out
-}
+// DIALAppURL returns the DIAL Application-URL used for YouTube, "" when not resolved yet.
+func (l *SamsungLegacyController) DIALAppURL() string { return l.yt.AppURL() }
+
+// SetDIALAppURL records a DIAL Application-URL found at select/pair time.
+func (l *SamsungLegacyController) SetDIALAppURL(u string) { l.yt.SetAppURL(u) }
 
 func (l *SamsungLegacyController) closeConnLocked() {
 	if l.conn != nil {
@@ -484,20 +434,6 @@ func (l *SamsungLegacyController) Close() error {
 	return nil
 }
 
-// legacyKeyCode maps logical remote keys to legacy Orsay port 55000 key names.
-func legacyKeyCode(key Key) string {
-	switch key {
-	case KeyPower:
-		// Legacy Samsung TVs cannot be powered on over TCP; KEY_POWEROFF powers them off reliably.
-		return "KEY_POWEROFF"
-	case KeyHome:
-		// H-series Orsay TVs open Smart Hub on KEY_CONTENTS.
-		return "KEY_CONTENTS"
-	default:
-		return string(key)
-	}
-}
-
 func buildLegacyAuthPacket(localIP, mac, remoteName string) []byte {
 	var payload bytes.Buffer
 	payload.Write([]byte{0x64, 0x00})
@@ -510,7 +446,7 @@ func buildLegacyAuthPacket(localIP, mac, remoteName string) []byte {
 func buildLegacyKeyPacket(key Key) []byte {
 	var payload bytes.Buffer
 	payload.Write([]byte{0x00, 0x00, 0x00})
-	writeLengthPrefixed(&payload, base64.StdEncoding.EncodeToString([]byte(legacyKeyCode(key))))
+	writeLengthPrefixed(&payload, base64.StdEncoding.EncodeToString([]byte(OrsayKeyCode(key))))
 	return wrapLegacyFrame(defaultLegacyKeyApp, payload.Bytes())
 }
 
