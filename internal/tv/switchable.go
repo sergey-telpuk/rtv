@@ -82,6 +82,24 @@ func (s *SwitchableController) LaunchApp(ctx context.Context, app App, opts Laun
 	return LaunchApp(ctx, c, app, opts)
 }
 
+// SendText types text into the focused input field of the current TV.
+func (s *SwitchableController) SendText(ctx context.Context, text string, commit bool) error {
+	c, err := s.current()
+	if err != nil {
+		return err
+	}
+	return SendText(ctx, c, text, commit)
+}
+
+// Capabilities reports what the current TV driver can do.
+func (s *SwitchableController) Capabilities() Capabilities {
+	c, err := s.current()
+	if err != nil {
+		return Capabilities{Text: TextUnsupported}
+	}
+	return CapabilitiesOf(c)
+}
+
 // Pair pairs with the current TV when its driver supports pairing.
 func (s *SwitchableController) Pair(ctx context.Context) error {
 	c, err := s.current()

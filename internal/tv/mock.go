@@ -24,6 +24,8 @@ type MockState struct {
 	VideoTitle string
 	LastKey    Key
 	History    []Key
+	// Text is the last text typed into the emulated TV's input field.
+	Text string
 }
 
 // MockController emulates a Samsung TV in memory for tests and local development.
@@ -39,6 +41,7 @@ type MockController struct {
 	digits    []byte
 	app       string
 	video     LaunchOptions
+	text      string
 	closed    bool
 }
 
@@ -143,7 +146,27 @@ func (m *MockController) State() MockState {
 		VideoTitle: m.video.Title,
 		LastKey:    m.lastKey,
 		History:    hist,
+		Text:       m.text,
 	}
+}
+
+// SendText stores text as the content of the emulated TV's input field.
+func (m *MockController) SendText(ctx context.Context, text string, commit bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return fmt.Errorf("mock controller is closed")
+	}
+	m.text = text
+	return nil
+}
+
+// Capabilities reports a TV that can be switched on and accepts text.
+func (m *MockController) Capabilities() Capabilities {
+	return Capabilities{Text: TextSupported}
 }
 
 // LaunchApp opens app on the emulated TV. Back, Home, Source, channel keys and Power close it.

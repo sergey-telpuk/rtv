@@ -33,6 +33,9 @@ const (
 	Key9       Key = "KEY_9"
 )
 
+// KeyContents opens the apps bar (Smart Hub) on 2010–2015 TVs; Tizen TVs receive KEY_HOME for it.
+const KeyContents Key = "KEY_CONTENTS"
+
 // DigitValue returns the numeric value of a number pad key.
 func DigitValue(k Key) (int, bool) {
 	s := string(k)
@@ -68,6 +71,8 @@ var keyLabels = map[Key]string{
 	Key7:       "7",
 	Key8:       "8",
 	Key9:       "9",
+
+	KeyContents: "Smart Hub",
 }
 
 // ValidKey reports whether k is a supported remote control key.

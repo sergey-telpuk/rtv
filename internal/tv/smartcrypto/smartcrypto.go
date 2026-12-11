@@ -330,7 +330,26 @@ func DecryptAESECB(key, ciphertext []byte) ([]byte, error) {
 
 // FormatKeyCommand builds the full socket.io 5::/com.samsung.companion frame for a remote key.
 func FormatKeyCommand(ctxKey []byte, sessionID, appID, remoteKey string) (string, error) {
-	raw := KeyCommandJSON(appID, remoteKey)
+	return FormatCommand(ctxKey, sessionID, KeyCommandJSON(appID, remoteKey))
+}
+
+// TextCommandJSON formats a RemoteControl plugin call that types text (api "SendInputString") or
+// finishes typing (api "SendInputEnd"). The field layout mirrors SendRemoteKey with the Tizen
+// SendInputString arguments (base64 text, "base64") in param2 and param3. No public reference
+// documents this call for 2014–2015 TVs, so it is a best-effort guess.
+func TextCommandJSON(appID, api, textBase64 string) string {
+	dataOfCmd := ""
+	if textBase64 != "" {
+		dataOfCmd = "base64"
+	}
+	return fmt.Sprintf(
+		`{"method":"POST","body":{"plugin":"RemoteControl","param1":"uuid:%s","param2":"%s","param3":"%s","param4":false,"api":"%s","version":"1.000"}}`,
+		appID, textBase64, dataOfCmd, api,
+	)
+}
+
+// FormatCommand encrypts raw inner JSON and wraps it in the socket.io 5::/com.samsung.companion frame.
+func FormatCommand(ctxKey []byte, sessionID, raw string) (string, error) {
 	enc, err := EncryptAESECB(ctxKey, []byte(raw))
 	if err != nil {
 		return "", err

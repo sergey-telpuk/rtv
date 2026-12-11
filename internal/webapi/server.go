@@ -25,6 +25,7 @@ const (
 	keyActionTimeout      = 15 * time.Second
 	sseHeartbeat          = 20 * time.Second
 	maxKeyBodyBytes       = 4 << 10
+	maxTextBodyBytes      = 16 << 10
 	maxTitleLength        = 140
 	searchResultLimit     = 12
 	launchDedupWindow     = 1500 * time.Millisecond
@@ -102,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/state", s.requireAuth(s.handleState))
 	mux.HandleFunc("POST /api/key", s.requireAuth(s.handleKey))
+	mux.HandleFunc("POST /api/text", s.requireAuth(s.handleText))
 	mux.HandleFunc("POST /api/app", s.requireAuth(s.handleApp))
 	mux.HandleFunc("GET /api/youtube/search", s.requireAuth(s.handleYouTubeSearch))
 	mux.HandleFunc("GET /api/events", s.requireAuth(s.handleEvents))
@@ -278,17 +280,19 @@ type videoInfo struct {
 }
 
 type stateResponse struct {
-	Driver string   `json:"driver"`
-	Live   bool     `json:"live"`
-	Seq    uint64   `json:"seq"`
-	State  *tvState `json:"state"`
-	Key    string   `json:"key,omitempty"`
-	App    string   `json:"app,omitempty"`
-	Label  string   `json:"label,omitempty"`
+	Driver string `json:"driver"`
+	// Caps tells the UI how Power and text entry behave on the selected TV.
+	Caps  tv.Capabilities `json:"caps"`
+	Live  bool            `json:"live"`
+	Seq   uint64          `json:"seq"`
+	State *tvState        `json:"state"`
+	Key   string          `json:"key,omitempty"`
+	App   string          `json:"app,omitempty"`
+	Label string          `json:"label,omitempty"`
 }
 
 func (s *Server) snapshot(seq uint64) stateResponse {
-	resp := stateResponse{Driver: s.tv.Name(), Seq: seq}
+	resp := stateResponse{Driver: s.tv.Name(), Caps: s.tv.Capabilities(), Seq: seq}
 	if st, ok := s.tv.State(); ok {
 		resp.Live = true
 		resp.State = &tvState{
@@ -358,6 +362,40 @@ func (s *Server) handleKey(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Info("web UI sent key", "key", key, "user_id", userID)
 	writeJSON(w, http.StatusOK, s.eventSnapshot(ev))
+}
+
+func (s *Server) handleText(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Text   string `json:"text"`
+		Commit bool   `json:"commit"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxTextBodyBytes)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON body.")
+		return
+	}
+	if !tv.ValidText(req.Text) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("Text is too long (at most %d characters).", tv.MaxTextRunes))
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), keyActionTimeout)
+	defer cancel()
+
+	userID, _ := r.Context().Value(ctxKey{}).(int64)
+	if err := s.tv.SendText(ctx, req.Text, req.Commit); err != nil {
+		if errors.Is(err, tv.ErrTextUnsupported) {
+			writeError(w, http.StatusNotImplemented, err.Error())
+			return
+		}
+		s.logger.Error("web UI failed to send text", "chars", len([]rune(req.Text)), "user_id", userID, "error", err)
+		if s.cfg.Setup != nil {
+			s.cfg.Setup.MarkDisconnected(err)
+		}
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("TV error: %v", err))
+		return
+	}
+	s.logger.Info("web UI sent text", "chars", len([]rune(req.Text)), "commit", req.Commit, "user_id", userID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "caps": s.tv.Capabilities()})
 }
 
 func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {

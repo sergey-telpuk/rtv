@@ -79,6 +79,17 @@ func (o *ObservableController) LaunchAppEvent(ctx context.Context, app App, opts
 	return o.publish(KeyEvent{App: app.Name, Video: opts}), nil
 }
 
+// SendText types text into the TV's focused input field. It does not publish an event: the text
+// is not a key press the other frontends should mirror.
+func (o *ObservableController) SendText(ctx context.Context, text string, commit bool) error {
+	o.sendMu.Lock()
+	defer o.sendMu.Unlock()
+	return SendText(ctx, o.inner, text, commit)
+}
+
+// Capabilities reports what the wrapped controller can do.
+func (o *ObservableController) Capabilities() Capabilities { return CapabilitiesOf(o.inner) }
+
 func (o *ObservableController) publish(ev KeyEvent) KeyEvent {
 	o.mu.Lock()
 	defer o.mu.Unlock()

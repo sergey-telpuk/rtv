@@ -283,7 +283,7 @@ func (s *SamsungController) writeKeyLocked(ctx context.Context, key Key) error {
 		Method: "ms.remote.control",
 		Params: samsungKeyParams{
 			Cmd:          "Click",
-			DataOfCmd:    string(key),
+			DataOfCmd:    tizenKeyCode(key),
 			Option:       "false",
 			TypeOfRemote: "SendRemoteKey",
 		},
