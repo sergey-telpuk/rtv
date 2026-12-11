@@ -163,10 +163,14 @@ func (m Media) DIDL() string {
 	proto := fmt.Sprintf("http-get:*:%s:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000", m.MIME)
 	return `<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" ` +
 		`xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/">` +
-		`<item id="0" parentID="-1" restricted="1"><dc:title>` + html.EscapeString(m.Title) + `</dc:title>` +
+		`<item id="0" parentID="-1" restricted="1"><dc:title>` + xmlEscape(m.Title) + `</dc:title>` +
 		`<upnp:class>` + m.Class + `</upnp:class>` +
-		`<res protocolInfo="` + html.EscapeString(proto) + `">` + html.EscapeString(m.URL) + `</res></item></DIDL-Lite>`
+		`<res protocolInfo="` + xmlEscape(proto) + `">` + xmlEscape(m.URL) + `</res></item></DIDL-Lite>`
 }
+
+var xmlReplacer = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;")
+
+func xmlEscape(s string) string { return xmlReplacer.Replace(s) }
 
 // Soap sends AVTransport actions to a renderer.
 type Soap struct {
@@ -179,7 +183,7 @@ func (s *Soap) call(ctx context.Context, action string, args [][2]string) (strin
 	body.WriteString(`<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>`)
 	fmt.Fprintf(&body, `<u:%s xmlns:u="%s"><InstanceID>0</InstanceID>`, action, avTransportType)
 	for _, a := range args {
-		fmt.Fprintf(&body, "<%s>%s</%s>", a[0], html.EscapeString(a[1]), a[0])
+		fmt.Fprintf(&body, "<%s>%s</%s>", a[0], xmlEscape(a[1]), a[0])
 	}
 	fmt.Fprintf(&body, `</u:%s></s:Body></s:Envelope>`, action)
 

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -160,7 +161,7 @@ func (d *dialLauncher) LaunchApp(ctx context.Context, name string, opts LaunchOp
 		_ = resp.Body.Close()
 
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			if i > 0 || appURL == "" {
+			if name == "YouTube" && (i > 0 || appURL == "") {
 				d.SetAppURL(strings.TrimSuffix(endpoint, name))
 			}
 			return nil
@@ -261,6 +262,8 @@ func FindDIALApps(ctx context.Context, host, appURL string) []DIALAppInfo {
 	return out
 }
 
+var dialServicePattern = regexp.MustCompile(`<service[\s>]`)
+
 func probeDIALApp(ctx context.Context, client *http.Client, endpoint string) (string, bool) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -276,6 +279,11 @@ func probeDIALApp(ctx context.Context, client *http.Client, endpoint string) (st
 		return "", false
 	}
 	text := string(body)
+	// Some TVs answer every path on their UPnP port with their device description: only a DIAL service
+	// document counts.
+	if !dialServicePattern.MatchString(text) {
+		return "", false
+	}
 	state := ""
 	if i := strings.Index(text, "<state>"); i >= 0 {
 		if j := strings.Index(text[i:], "</state>"); j > 0 {
