@@ -72,6 +72,7 @@ type SamsungLegacyController struct {
 	cfg           SamsungLegacyConfig
 	explicitLocal bool
 	yt            *dialLauncher
+	power         powerNote
 
 	cancelMu   sync.Mutex
 	cancelPair context.CancelFunc
@@ -199,20 +200,38 @@ func (l *SamsungLegacyController) SendKey(ctx context.Context, key Key) error {
 	if !ValidKey(key) {
 		return fmt.Errorf("unsupported key: %q", key)
 	}
+	if key == KeyPower {
+		return orsayPower(ctx, &l.power, func(ctx context.Context, code string) error {
+			return l.sendCode(ctx, KeyPower, code)
+		}, l.stillAlive)
+	}
+	return l.sendCode(ctx, key, OrsayKeyCode(key))
+}
 
+// LastPowerNote describes how the last Power press ended.
+func (l *SamsungLegacyController) LastPowerNote() string { return l.power.LastPowerNote() }
+
+func (l *SamsungLegacyController) stillAlive() bool {
+	l.mu.Lock()
+	open := l.conn != nil && l.connAliveLocked()
+	l.mu.Unlock()
+	return open && tvStillAnswers(l.cfg.Host, l.cfg.Port)
+}
+
+func (l *SamsungLegacyController) sendCode(ctx context.Context, key Key, code string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	if err := l.ensureConnLocked(ctx); err != nil {
 		return orsayConnectError(key, err)
 	}
-	if err := l.writeKeyLocked(ctx, key); err != nil {
+	if err := l.writeCodeLocked(ctx, code); err != nil {
 		// Reconnect once if the TV closed the idle socket.
 		l.closeConnLocked()
 		if connErr := l.ensureConnLocked(ctx); connErr != nil {
 			return connErr
 		}
-		if retryErr := l.writeKeyLocked(ctx, key); retryErr != nil {
+		if retryErr := l.writeCodeLocked(ctx, code); retryErr != nil {
 			l.closeConnLocked()
 			return retryErr
 		}
@@ -263,15 +282,15 @@ func (l *SamsungLegacyController) connAliveLocked() bool {
 	return true
 }
 
-func (l *SamsungLegacyController) writeKeyLocked(ctx context.Context, key Key) error {
+func (l *SamsungLegacyController) writeCodeLocked(ctx context.Context, code string) error {
 	deadline := time.Now().Add(l.cfg.Timeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
 	_ = l.conn.SetWriteDeadline(deadline)
 	defer func() { _ = l.conn.SetWriteDeadline(time.Time{}) }()
-	if _, err := l.conn.Write(buildLegacyKeyPacket(key)); err != nil {
-		return fmt.Errorf("write legacy key packet (%s): %w", OrsayKeyCode(key), err)
+	if _, err := l.conn.Write(buildLegacyKeyCodePacket(code)); err != nil {
+		return fmt.Errorf("write legacy key packet (%s): %w", code, err)
 	}
 	return nil
 }
@@ -403,10 +422,10 @@ func ProbeLegacyHandshake(ctx context.Context, cfg SamsungLegacyConfig) LegacyHa
 
 // LaunchApp launches YouTube on legacy Samsung TVs via DIAL.
 func (l *SamsungLegacyController) LaunchApp(ctx context.Context, app App, opts LaunchOptions) error {
-	if app != AppYouTube {
+	if app.DIAL == "" {
 		return ErrAppLaunchUnsupported
 	}
-	return l.yt.LaunchYouTube(ctx, opts)
+	return l.yt.LaunchApp(ctx, app.DIAL, opts)
 }
 
 // DIALAppURL returns the DIAL Application-URL used for YouTube, "" when not resolved yet.
@@ -443,10 +462,12 @@ func buildLegacyAuthPacket(localIP, mac, remoteName string) []byte {
 	return wrapLegacyFrame(defaultLegacyApp, payload.Bytes())
 }
 
-func buildLegacyKeyPacket(key Key) []byte {
+func buildLegacyKeyPacket(key Key) []byte { return buildLegacyKeyCodePacket(OrsayKeyCode(key)) }
+
+func buildLegacyKeyCodePacket(code string) []byte {
 	var payload bytes.Buffer
 	payload.Write([]byte{0x00, 0x00, 0x00})
-	writeLengthPrefixed(&payload, base64.StdEncoding.EncodeToString([]byte(OrsayKeyCode(key))))
+	writeLengthPrefixed(&payload, base64.StdEncoding.EncodeToString([]byte(code)))
 	return wrapLegacyFrame(defaultLegacyKeyApp, payload.Bytes())
 }
 

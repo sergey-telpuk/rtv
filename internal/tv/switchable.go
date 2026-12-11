@@ -82,6 +82,18 @@ func (s *SwitchableController) LaunchApp(ctx context.Context, app App, opts Laun
 	return LaunchApp(ctx, c, app, opts)
 }
 
+// LastPowerNote explains the last Power press of the current TV, "" when its driver gives none.
+func (s *SwitchableController) LastPowerNote() string {
+	c, err := s.current()
+	if err != nil {
+		return ""
+	}
+	if n, ok := c.(PowerNoter); ok {
+		return n.LastPowerNote()
+	}
+	return ""
+}
+
 // SendText types text into the focused input field of the current TV.
 func (s *SwitchableController) SendText(ctx context.Context, text string, commit bool) error {
 	c, err := s.current()

@@ -21,6 +21,14 @@ const (
 	KeyReturn  Key = "KEY_RETURN"
 	KeyHome    Key = "KEY_HOME"
 	KeyMenu    Key = "KEY_MENU"
+	KeyPlay    Key = "KEY_PLAY"
+	KeyPause   Key = "KEY_PAUSE"
+	KeyRewind  Key = "KEY_REWIND"
+	KeyFF      Key = "KEY_FF"
+	KeyExit    Key = "KEY_EXIT"
+	KeyPMode   Key = "KEY_PMODE"
+	KeySMode   Key = "KEY_SMODE"
+	KeyInfo    Key = "KEY_INFO"
 	Key0       Key = "KEY_0"
 	Key1       Key = "KEY_1"
 	Key2       Key = "KEY_2"
@@ -35,6 +43,12 @@ const (
 
 // KeyContents opens the apps bar (Smart Hub) on 2010–2015 TVs; Tizen TVs receive KEY_HOME for it.
 const KeyContents Key = "KEY_CONTENTS"
+
+// Alternative Smart Hub keys: the TV gives no feedback, so the user picks the one that works.
+const (
+	KeySmartHub Key = "KEY_SMARTHUB"
+	KeyWLink    Key = "KEY_W_LINK"
+)
 
 // DigitValue returns the numeric value of a number pad key.
 func DigitValue(k Key) (int, bool) {
@@ -61,6 +75,14 @@ var keyLabels = map[Key]string{
 	KeyReturn:  "Back",
 	KeyHome:    "Home",
 	KeyMenu:    "Menu",
+	KeyPlay:    "Play",
+	KeyPause:   "Pause",
+	KeyRewind:  "Rewind",
+	KeyFF:      "Fast-forward",
+	KeyExit:    "Exit",
+	KeyPMode:   "Picture mode",
+	KeySMode:   "Sound mode",
+	KeyInfo:    "Info",
 	Key0:       "0",
 	Key1:       "1",
 	Key2:       "2",
@@ -73,6 +95,8 @@ var keyLabels = map[Key]string{
 	Key9:       "9",
 
 	KeyContents: "Smart Hub",
+	KeySmartHub: "Smart Hub",
+	KeyWLink:    "Smart Hub",
 }
 
 // ValidKey reports whether k is a supported remote control key.

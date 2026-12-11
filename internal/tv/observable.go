@@ -13,7 +13,9 @@ type KeyEvent struct {
 	Key   Key
 	App   string
 	Video LaunchOptions
-	Time  time.Time
+	// Note explains the outcome of a Power press (see PowerNoter); empty otherwise.
+	Note string
+	Time time.Time
 }
 
 // StateReporter is implemented by controllers that can report the emulated TV state.
@@ -59,7 +61,11 @@ func (o *ObservableController) SendKeyEvent(ctx context.Context, key Key) (KeyEv
 	if err := o.inner.SendKey(ctx, key); err != nil {
 		return KeyEvent{}, err
 	}
-	return o.publish(KeyEvent{Key: key}), nil
+	ev := KeyEvent{Key: key}
+	if n, ok := o.inner.(PowerNoter); ok && key == KeyPower {
+		ev.Note = n.LastPowerNote()
+	}
+	return o.publish(ev), nil
 }
 
 // LaunchApp launches app when the wrapped controller supports it.

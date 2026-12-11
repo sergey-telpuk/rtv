@@ -14,10 +14,12 @@ type App struct {
 	ID string
 	// Name is a human-readable application name.
 	Name string
+	// DIAL is the DIAL application name used by the 2010–2015 Samsung drivers; empty when not launchable that way.
+	DIAL string
 }
 
 // AppYouTube is the YouTube app on Samsung Tizen TVs.
-var AppYouTube = App{ID: "111299001912", Name: "YouTube"}
+var AppYouTube = App{ID: "111299001912", Name: "YouTube", DIAL: "YouTube"}
 
 var appsBySlug = map[string]App{
 	"youtube": AppYouTube,
@@ -25,7 +27,18 @@ var appsBySlug = map[string]App{
 
 // AppBySlug looks up a launchable app by its short name (e.g. "youtube").
 func AppBySlug(slug string) (App, bool) {
-	app, ok := appsBySlug[strings.ToLower(strings.TrimSpace(slug))]
+	slug = strings.TrimSpace(slug)
+	if name, ok := strings.CutPrefix(slug, "dial/"); ok {
+		for _, c := range DIALCatalog {
+			for _, n := range c.Names {
+				if n == name {
+					return App{Name: c.Label, DIAL: n}, true
+				}
+			}
+		}
+		return App{}, false
+	}
+	app, ok := appsBySlug[strings.ToLower(slug)]
 	return app, ok
 }
 

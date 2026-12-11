@@ -75,6 +75,7 @@ type SamsungEncryptedController struct {
 	client *http.Client
 	dialer *websocket.Dialer
 	yt     *dialLauncher
+	power  powerNote
 
 	mu             sync.Mutex
 	writeMu        sync.Mutex
@@ -596,7 +597,25 @@ func (s *SamsungEncryptedController) SendKey(ctx context.Context, key Key) error
 	if !ValidKey(key) {
 		return fmt.Errorf("unsupported key: %q", key)
 	}
+	if key == KeyPower {
+		return orsayPower(ctx, &s.power, func(ctx context.Context, code string) error {
+			return s.sendCode(ctx, KeyPower, code)
+		}, s.stillAlive)
+	}
+	return s.sendCode(ctx, key, OrsayKeyCode(key))
+}
 
+// LastPowerNote describes how the last Power press ended.
+func (s *SamsungEncryptedController) LastPowerNote() string { return s.power.LastPowerNote() }
+
+func (s *SamsungEncryptedController) stillAlive() bool {
+	s.mu.Lock()
+	open := s.conn != nil
+	s.mu.Unlock()
+	return open && tvStillAnswers(s.cfg.Host, s.cfg.SocketPort)
+}
+
+func (s *SamsungEncryptedController) sendCode(ctx context.Context, key Key, code string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -609,7 +628,7 @@ func (s *SamsungEncryptedController) SendKey(ctx context.Context, key Key) error
 		return orsayConnectError(key, err)
 	}
 
-	frame, err := smartcrypto.FormatKeyCommand(s.ctxKey, s.sessionID, s.cfg.AppID, OrsayKeyCode(key))
+	frame, err := smartcrypto.FormatKeyCommand(s.ctxKey, s.sessionID, s.cfg.AppID, code)
 	if err != nil {
 		return fmt.Errorf("encrypt key %s: %w", key, err)
 	}
@@ -628,12 +647,12 @@ func (s *SamsungEncryptedController) SendKey(ctx context.Context, key Key) error
 	return nil
 }
 
-// LaunchApp launches YouTube via DIAL.
+// LaunchApp launches a DIAL app (YouTube, Netflix, ...).
 func (s *SamsungEncryptedController) LaunchApp(ctx context.Context, app App, opts LaunchOptions) error {
-	if app != AppYouTube {
+	if app.DIAL == "" {
 		return ErrAppLaunchUnsupported
 	}
-	return s.yt.LaunchYouTube(ctx, opts)
+	return s.yt.LaunchApp(ctx, app.DIAL, opts)
 }
 
 // DIALAppURL returns the DIAL Application-URL used for YouTube, "" when not resolved yet.
