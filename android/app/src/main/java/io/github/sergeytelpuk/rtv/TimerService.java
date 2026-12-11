@@ -76,6 +76,9 @@ public class TimerService extends Service {
             // Also covers a restart by the system after the process was killed (null intent).
             new Thread(() -> Backend.get(this).awaitUrl(10_000), "rtv-service-backend").start();
             Timers.scheduleAlarms(this);
+        } else {
+            // A sticky restart after the timer already ended must not leave a stale notification behind.
+            Timers.scheduleIdleStop(this, Timers.IDLE_STOP_DELAY_MS);
         }
         return START_STICKY;
     }
