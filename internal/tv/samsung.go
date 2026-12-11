@@ -234,6 +234,18 @@ func (s *SamsungController) Pair(ctx context.Context) error {
 	return newPairError(s.pairTrace)
 }
 
+// Verify checks that the TV is reachable and returns ms.channel.connect.
+// For TLS TVs without a saved pairing token, it fails immediately instead of popping up a prompt.
+func (s *SamsungController) Verify(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.UseTLS && s.token == "" && s.cfg.TokenFile != "" {
+		return errors.New("TV is not paired yet")
+	}
+	s.closeConnLocked()
+	return s.connectLocked(ctx)
+}
+
 func (s *SamsungController) SendKey(ctx context.Context, key Key) error {
 	if !ValidKey(key) {
 		return fmt.Errorf("unsupported key: %q", key)

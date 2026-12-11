@@ -94,9 +94,8 @@ func (l *SamsungLegacyController) SendKey(ctx context.Context, key Key) error {
 	return nil
 }
 
-// Pair sends the remote's auth packet and waits for the TV's verdict: the TV shows an "Allow"
-// prompt the first time. A TV that answers in an unknown way counts as success, as the protocol
-// is only partly documented.
+// Pair sends the remote's auth packet and waits for the TV's explicit "allowed" reply
+// (0x64 0x00 0x01 0x00). The TV shows an "Allow" prompt the first time.
 func (l *SamsungLegacyController) Pair(ctx context.Context) error {
 	dialer := &net.Dialer{Timeout: l.cfg.Timeout}
 	addr := net.JoinHostPort(l.cfg.Host, fmt.Sprintf("%d", l.cfg.Port))
@@ -116,7 +115,11 @@ func (l *SamsungLegacyController) Pair(ctx context.Context) error {
 	for {
 		payload, err := readLegacyFrame(conn)
 		if err != nil {
-			return nil
+			kind := OutcomeClosed
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				kind = OutcomeTimeout
+			}
+			return &PairError{Kind: kind, Attempts: []RemoteAttempt{{Endpoint: "tcp:" + addr, Outcome: kind, Detail: err.Error()}}}
 		}
 		switch {
 		case bytes.Equal(payload, []byte{0x64, 0x00, 0x01, 0x00}):
@@ -127,6 +130,11 @@ func (l *SamsungLegacyController) Pair(ctx context.Context) error {
 			return &PairError{Kind: OutcomeTimeout, Attempts: []RemoteAttempt{{Endpoint: "tcp:" + addr, Outcome: OutcomeTimeout}}}
 		}
 	}
+}
+
+// Verify checks that the legacy TV is reachable and explicitly replies "allowed".
+func (l *SamsungLegacyController) Verify(ctx context.Context) error {
+	return l.Pair(ctx)
 }
 
 func readLegacyFrame(r io.Reader) ([]byte, error) {

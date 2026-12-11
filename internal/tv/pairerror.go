@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// ErrEncryptedTV is returned for 2014–2015 (H/J series) Samsung TVs.
-var ErrEncryptedTV = errors.New("This looks like a 2014–2015 Samsung TV (H or J series). Those models use encrypted PIN pairing, which RTV Remote does not support. TVs from 2016 on and from 2013 and older work.")
+// ErrEncryptedTV is returned when an encrypted 2014–2015 (H/J series) TV needs PIN pairing first.
+var ErrEncryptedTV = errors.New("This 2014–2015 Samsung TV (H/J series) requires 4-digit PIN pairing before sending commands.")
 
 // PairError explains why the TV did not accept the remote, with the verbatim attempts behind it.
 type PairError struct {

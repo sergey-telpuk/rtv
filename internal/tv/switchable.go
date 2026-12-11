@@ -14,6 +14,18 @@ type Pairer interface {
 	Pair(ctx context.Context) error
 }
 
+// Verifier is implemented by drivers that can verify reachability and an authorized session
+// without triggering an interactive pairing flow when no credentials exist.
+type Verifier interface {
+	Verify(ctx context.Context) error
+}
+
+// PINPairer is implemented by drivers for 2014–2015 Samsung H/J TVs that pair via a 4-digit PIN.
+type PINPairer interface {
+	ShowPIN(ctx context.Context, force bool) error
+	PairWithPIN(ctx context.Context, pin string) error
+}
+
 // SwitchableController forwards to a driver that can be replaced at runtime, so the Android app
 // can pick another TV without restarting.
 type SwitchableController struct {
@@ -82,6 +94,45 @@ func (s *SwitchableController) Pair(ctx context.Context) error {
 	return nil
 }
 
+// Verify checks reachability and an authorized session on the current TV.
+func (s *SwitchableController) Verify(ctx context.Context) error {
+	c, err := s.current()
+	if err != nil {
+		return err
+	}
+	if v, ok := c.(Verifier); ok {
+		return v.Verify(ctx)
+	}
+	if p, ok := c.(Pairer); ok {
+		return p.Pair(ctx)
+	}
+	return nil
+}
+
+// ShowPIN asks a PIN-paired TV to show its 4-digit pairing PIN on screen.
+func (s *SwitchableController) ShowPIN(ctx context.Context, force bool) error {
+	c, err := s.current()
+	if err != nil {
+		return err
+	}
+	if p, ok := c.(PINPairer); ok {
+		return p.ShowPIN(ctx, force)
+	}
+	return errors.New("PIN pairing is not supported by the selected TV")
+}
+
+// PairWithPIN completes PIN pairing on a 2014–2015 encrypted Samsung TV.
+func (s *SwitchableController) PairWithPIN(ctx context.Context, pin string) error {
+	c, err := s.current()
+	if err != nil {
+		return err
+	}
+	if p, ok := c.(PINPairer); ok {
+		return p.PairWithPIN(ctx, pin)
+	}
+	return errors.New("PIN pairing is not supported by the selected TV")
+}
+
 func (s *SwitchableController) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -97,11 +148,3 @@ func (s *SwitchableController) Close() error {
 type PairTracer interface {
 	PairTrace() []RemoteAttempt
 }
-
-// EncryptedTV stands in for a 2014–2015 TV that no driver can control.
-type EncryptedTV struct{}
-
-func (EncryptedTV) Name() string                       { return "samsung_encrypted" }
-func (EncryptedTV) SendKey(context.Context, Key) error { return ErrEncryptedTV }
-func (EncryptedTV) Pair(context.Context) error         { return ErrEncryptedTV }
-func (EncryptedTV) Close() error                       { return nil }
