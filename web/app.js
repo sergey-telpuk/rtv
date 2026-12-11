@@ -67,11 +67,14 @@
     ytThumb: $('ytThumb'), ytTitle: $('ytTitle'),
     searchSheet: $('searchSheet'), searchForm: $('searchForm'), searchInput: $('searchInput'),
     searchSubmit: $('searchSubmit'), searchStatus: $('searchStatus'), searchResults: $('searchResults'),
-    tvSheet: $('tvSheet'), tvStepFind: $('tvStepFind'), tvStepPair: $('tvStepPair'), tvStatus: $('tvStatus'),
+    tvSheet: $('tvSheet'), tvStepFind: $('tvStepFind'), tvStepPair: $('tvStepPair'), tvStepPin: $('tvStepPin'), tvStatus: $('tvStatus'),
     tvList: $('tvList'), tvRescanBtn: $('tvRescanBtn'), tvManualForm: $('tvManualForm'), tvIpInput: $('tvIpInput'),
     closeTvBtn: $('closeTvBtn'), pairTitle: $('pairTitle'), pairText: $('pairText'), pairRetryBtn: $('pairRetryBtn'),
     pairDiagBtn: $('pairDiagBtn'), tvStepDiag: $('tvStepDiag'), diagText: $('diagText'), diagIntro: $('diagIntro'),
     diagCopyBtn: $('diagCopyBtn'), diagRunBtn: $('diagRunBtn'), diagBackBtn: $('diagBackBtn'), tvDiagBtn: $('tvDiagBtn'),
+    pinForm: $('pinForm'), pinInput: $('pinInput'), pinSubmitBtn: $('pinSubmitBtn'), pinStatus: $('pinStatus'),
+    pinShowBtn: $('pinShowBtn'), pinLegacyBtn: $('pinLegacyBtn'), pinBackBtn: $('pinBackBtn'),
+    pinDiagBtn: $('pinDiagBtn'), pinCancelBtn: $('pinCancelBtn'),
   };
   const APP_NAMES = { youtube: 'YouTube' };
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
@@ -212,22 +215,39 @@
     }
 
     // TV discovery and pairing, served only by the Android app's backend.
-    tvInfo() { return this.request('api/tv', {}, false); }
+    tvInfo(verify) { return this.request(verify ? 'api/tv?verify=1' : 'api/tv', {}, false); }
 
     async discover() {
       const body = await this.request('api/tv/discover', { method: 'POST' }, false);
       return Array.isArray(body.devices) ? body.devices : [];
     }
 
-    selectTV(ip) {
+    selectTV(ip, driver) {
+      const payload = driver ? { ip, driver } : { ip };
       return this.request('api/tv/select', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ip }),
+        body: JSON.stringify(payload),
       }, false);
     }
 
     pair() { return this.request('api/tv/pair', { method: 'POST' }, false); }
+
+    pinStart(force) {
+      return this.request('api/tv/pin/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: !!force }),
+      }, false);
+    }
+
+    pinSubmit(pin) {
+      return this.request('api/tv/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin }),
+      }, false);
+    }
 
     diagnose(ip) {
       return this.request('api/tv/diagnose', {
@@ -297,9 +317,26 @@
 
   function tvName() { return (currentTV && currentTV.tv && currentTV.tv.name) || ''; }
 
-  function liveLabel(snap) {
-    if (appMode) return tvName() ? `Connected · ${tvName()}` : 'No TV selected';
-    return `Live · ${snap.driver} driver`;
+  function isTVConnected() {
+    return !!(currentTV && currentTV.configured && currentTV.paired && currentTV.connected);
+  }
+
+  function needsPinTV() {
+    return !!(currentTV && (currentTV.needsPin || (currentTV.tv && currentTV.tv.driver === 'samsung_encrypted')));
+  }
+
+  function updateAppHeader(snap) {
+    if (appMode) {
+      if (isTVConnected()) {
+        setMode('live', `Connected · ${tvName() || 'TV'}`);
+      } else if (currentTV && currentTV.configured) {
+        setMode('error', `Not connected · ${tvName() || 'TV'}`);
+      } else {
+        setMode('', 'No TV selected');
+      }
+      return;
+    }
+    setMode('live', `Live · ${(snap && snap.driver) || 'tv'} driver`);
   }
 
   function setMode(state, text) {
@@ -317,12 +354,27 @@
 
   function setRemoteEnabled(on) { el.remote.setAttribute('aria-disabled', on ? 'false' : 'true'); }
 
-  function showToast(text, isError) {
-    el.toast.textContent = text;
+  function showToast(text, isError, action) {
+    el.toast.textContent = '';
+    el.toast.appendChild(document.createTextNode(text));
+    if (action && action.label && typeof action.onClick === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-link';
+      btn.textContent = action.label;
+      btn.addEventListener('click', () => {
+        el.toast.classList.remove('show', 'has-action');
+        action.onClick();
+      });
+      el.toast.appendChild(btn);
+      el.toast.classList.add('has-action');
+    } else {
+      el.toast.classList.remove('has-action');
+    }
     el.toast.classList.toggle('error', !!isError);
     el.toast.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.toast.classList.remove('show'), isError ? 3200 : 1300);
+    toastTimer = setTimeout(() => el.toast.classList.remove('show', 'has-action'), action ? 5500 : (isError ? 3200 : 1300));
   }
 
   function retrigger(node, cls) {
@@ -341,8 +393,13 @@
       el.tv.dataset.muted = 'false';
       el.tv.dataset.source = 'tv';
       if (appMode) {
-        if (tvName()) showMessage(tvName(), 'The TV does not report its state, so this picture stays still. Buttons go straight to your TV and show up here.');
-        else showMessage('No TV selected', 'Tap the gear icon to find your TV.');
+        if (tvName() && isTVConnected()) {
+          showMessage(tvName(), 'The TV does not report its state, so this picture stays still. Buttons go straight to your TV and show up here.');
+        } else if (tvName()) {
+          showMessage(`${tvName()} · Not connected`, (currentTV && currentTV.lastError) || 'Tap the gear icon to pair or run diagnostics.');
+        } else {
+          showMessage('No TV selected', 'Tap the gear icon to find your TV.');
+        }
       } else {
         showMessage(`Connected to ${snap.driver} TV`, 'Live state is only available with the mock driver. Key presses are sent to your TV and shown here as notifications.');
       }
@@ -422,7 +479,7 @@
       try {
         const snap = await api.state();
         if (token !== connectToken) return;
-        const setup = await api.tvInfo().catch(() => null);
+        const setup = await api.tvInfo(true).catch(() => null);
         if (token !== connectToken) return;
         if (setup && typeof setup.configured === 'boolean') {
           appMode = true;
@@ -430,16 +487,20 @@
           document.body.classList.add('in-app');
         }
         apply(snap, true);
-        setMode('live', liveLabel(snap));
+        updateAppHeader(snap);
         setRemoteEnabled(true);
         if (appMode && !currentTV.configured) openTvSheet(true);
-        else if (appMode && !currentTV.paired) openTvSheet(true, true);
+        else if (appMode && !isTVConnected()) openTvSheet(true, needsPinTV() ? 'pin' : 'pair');
         api.stream((ev) => apply(ev, false), async () => {
           if (token !== connectToken) return;
           setMode('error', 'Reconnecting…');
           try {
             const s = await api.state();
-            if (token === connectToken) { apply(s, true); setMode('live', liveLabel(s)); }
+            if (appMode) {
+              const info = await api.tvInfo(true).catch(() => null);
+              if (info && typeof info.configured === 'boolean') currentTV = info;
+            }
+            if (token === connectToken) { apply(s, true); updateAppHeader(s); }
           } catch (_) { /* next stream attempt retries */ }
         });
         return;
@@ -518,8 +579,24 @@
       apply(await api.press(key), false);
     } catch (err) {
       if (api !== backend) return;
-      showToast(err.message || 'Request failed', true);
-      if (appMode && currentTV && !currentTV.configured) openTvSheet(true);
+      if (appMode && currentTV) {
+        if (!currentTV.configured) {
+          showToast(err.message || 'Choose a TV first', true);
+          openTvSheet(true);
+        } else {
+          currentTV.connected = false;
+          currentTV.paired = false;
+          currentTV.lastError = err.message || '';
+          updateAppHeader(lastSnap || {});
+          if (lastSnap) render(lastSnap);
+          showToast('TV did not accept the command', true, {
+            label: 'Re-pair',
+            onClick: () => openTvSheet(false, needsPinTV() ? 'pin' : 'pair'),
+          });
+        }
+      } else {
+        showToast(err.message || 'Request failed', true);
+      }
     } finally {
       if (button) button.classList.remove('pending');
     }
@@ -737,16 +814,22 @@
   function showTvStep(step) {
     el.tvStepFind.hidden = step !== 'find';
     el.tvStepPair.hidden = step !== 'pair';
+    el.tvStepPin.hidden = step !== 'pin';
     el.tvStepDiag.hidden = step !== 'diag';
     el.tvSheet.classList.toggle('is-diag', step === 'diag');
+    if (el.pinCancelBtn) el.pinCancelBtn.hidden = tvSheetRequired;
   }
 
-  function openTvSheet(required, pairNow) {
+  function openTvSheet(required, startMode) {
     if (!backend) return;
     tvSheetRequired = !!required;
     el.closeTvBtn.hidden = tvSheetRequired;
     if (!el.tvSheet.open) el.tvSheet.showModal();
-    if (pairNow) {
+    if (startMode === 'pin') {
+      startPinStep(false);
+      return;
+    }
+    if (startMode === 'pair' || startMode === true) {
       pairTV();
       return;
     }
@@ -810,17 +893,21 @@
     }
   }
 
-  async function chooseTV(ip, button) {
+  async function chooseTV(ip, button, driver) {
     if (!backend || !ip) return;
     discoverToken++;
     el.tvRescanBtn.disabled = false;
     if (button) button.classList.add('pending');
     setTvStatus(`Connecting to ${ip}…`, false, true);
     try {
-      currentTV = await backend.selectTV(ip);
-      setMode('live', liveLabel({}));
+      currentTV = await backend.selectTV(ip, driver);
+      updateAppHeader(lastSnap || {});
       if (lastSnap) render(lastSnap);
-      await pairTV();
+      if (needsPinTV()) {
+        await startPinStep(false);
+      } else {
+        await pairTV();
+      }
     } catch (err) {
       setTvStatus(err.message || 'Cannot connect to this TV.', true);
     } finally {
@@ -859,7 +946,7 @@
       el.pairDiagBtn.hidden = true;
       el.pairTitle.textContent = 'Paired';
       el.pairText.textContent = `This phone now controls ${tvName() || 'your TV'}.`;
-      setMode('live', liveLabel({}));
+      updateAppHeader(lastSnap || {});
       if (lastSnap) render(lastSnap);
       await sleep(900);
       if (token !== pairToken) return;
@@ -868,12 +955,117 @@
     } catch (err) {
       clearTimeout(pairDiagTimer);
       if (token !== pairToken) return;
+      if (currentTV) { currentTV.connected = false; currentTV.paired = false; currentTV.lastError = err.message || ''; }
+      updateAppHeader(lastSnap || {});
+      if (lastSnap) render(lastSnap);
       el.pairTitle.textContent = PAIR_FAIL_TITLES[err.kind] || 'Not paired yet';
       el.pairText.textContent = err.message || 'The TV did not answer.';
       el.pairRetryBtn.hidden = err.kind === 'unsupported';
       el.pairDiagBtn.hidden = false;
     }
   }
+
+  let pinToken = 0;
+
+  function setPinStatus(text, isError) {
+    el.pinStatus.textContent = text;
+    el.pinStatus.classList.toggle('error', !!isError);
+  }
+
+  async function startPinStep(force) {
+    if (!backend) return;
+    const token = ++pinToken;
+    pairToken++;
+    clearTimeout(pairDiagTimer);
+    showTvStep('pin');
+    el.pinInput.value = '';
+    el.pinSubmitBtn.disabled = false;
+    el.pinShowBtn.disabled = true;
+    setPinStatus('Asking the TV to display the PIN…', false);
+    try {
+      await backend.pinStart(!!force);
+      if (token !== pinToken) return;
+      setPinStatus('Enter the 4-digit PIN shown on your TV.', false);
+      el.pinInput.focus();
+    } catch (err) {
+      if (token !== pinToken) return;
+      setPinStatus(err.message || 'TV is not responding. Check the TV is on, tap Show PIN again, or try legacy mode.', true);
+    } finally {
+      if (token === pinToken) el.pinShowBtn.disabled = false;
+    }
+  }
+
+  el.pinInput.addEventListener('input', () => {
+    const cleaned = el.pinInput.value.replace(/[^0-9]/g, '').slice(0, 4);
+    if (el.pinInput.value !== cleaned) el.pinInput.value = cleaned;
+  });
+
+  el.pinForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!backend) return;
+    const pin = el.pinInput.value.replace(/[^0-9]/g, '');
+    if (pin.length !== 4) {
+      setPinStatus('Enter all 4 digits shown on your TV.', true);
+      el.pinInput.focus();
+      return;
+    }
+    const token = ++pinToken;
+    el.pinSubmitBtn.disabled = true;
+    el.pinShowBtn.disabled = true;
+    setPinStatus('Pairing with TV…', false);
+    try {
+      currentTV = await backend.pinSubmit(pin);
+      if (token !== pinToken) return;
+      updateAppHeader(lastSnap || {});
+      if (lastSnap) render(lastSnap);
+      setPinStatus('Paired!', false);
+      await sleep(500);
+      if (token !== pinToken) return;
+      closeTvSheet();
+      showToast(`Connected to ${tvName() || 'your TV'}`);
+    } catch (err) {
+      if (token !== pinToken) return;
+      if (currentTV) { currentTV.connected = false; currentTV.paired = false; currentTV.lastError = err.message || ''; }
+      updateAppHeader(lastSnap || {});
+      if (lastSnap) render(lastSnap);
+      setPinStatus(err.message || 'Pairing failed. Check the PIN and try again.', true);
+      el.pinInput.focus();
+      el.pinInput.select();
+    } finally {
+      if (token === pinToken) {
+        el.pinSubmitBtn.disabled = false;
+        el.pinShowBtn.disabled = false;
+      }
+    }
+  });
+
+  el.pinShowBtn.addEventListener('click', () => startPinStep(true));
+  el.pinLegacyBtn.addEventListener('click', async () => {
+    if (!backend || !currentTV || !currentTV.tv) return;
+    const ip = currentTV.tv.ip;
+    el.pinLegacyBtn.disabled = true;
+    setPinStatus(`Trying legacy mode (port 55000) on ${ip}…`, false);
+    try {
+      currentTV = await backend.selectTV(ip, 'samsung_legacy');
+      updateAppHeader(lastSnap || {});
+      if (lastSnap) render(lastSnap);
+      await pairTV();
+    } catch (err) {
+      setPinStatus(err.message || 'Legacy mode is not available on this TV.', true);
+    } finally {
+      el.pinLegacyBtn.disabled = false;
+    }
+  });
+  el.pinBackBtn.addEventListener('click', () => {
+    pinToken++;
+    showTvStep('find');
+    setTvStatus('');
+    if (!el.tvList.children.length) discoverTVs();
+  });
+  el.pinDiagBtn.addEventListener('click', () => {
+    runDiagnostics('pin', currentTV && currentTV.tv ? currentTV.tv.ip : '');
+  });
+  el.pinCancelBtn.addEventListener('click', closeTvSheet);
 
   // ---------- Diagnostics: one screenshot for the developer ----------
 
@@ -967,7 +1159,9 @@
   el.diagRunBtn.addEventListener('click', () => runDiagnostics());
   el.diagBackBtn.addEventListener('click', () => {
     diagRun++;
-    if (diagReturnStep === 'pair') {
+    if (diagReturnStep === 'pin') {
+      showTvStep('pin');
+    } else if (diagReturnStep === 'pair') {
       showTvStep('pair');
       if (el.pairTitle.textContent === 'Look at your TV') {
         el.pairTitle.textContent = 'Pairing paused';

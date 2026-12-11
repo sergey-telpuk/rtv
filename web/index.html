@@ -236,6 +236,28 @@
           <button type="button" class="btn btn-primary" id="pairRetryBtn" hidden>Try again</button>
         </div>
       </div>
+      <div class="tv-step" id="tvStepPin" hidden>
+        <div class="pair-art" aria-hidden="true">
+          <div class="pair-tv"><div class="pin-preview"><span>•</span><span>•</span><span>•</span><span>•</span></div></div>
+        </div>
+        <h3 class="pair-title" id="pinTitle">Enter the PIN shown on your TV</h3>
+        <p class="sheet-text pair-text" id="pinText">A 4-digit PIN code should appear on your TV screen. Enter it below to pair.</p>
+        <form class="pin-form" id="pinForm">
+          <input type="text" id="pinInput" class="pin-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="0000" autocomplete="one-time-code" aria-label="4-digit TV PIN">
+          <button type="submit" class="btn btn-primary" id="pinSubmitBtn">Pair</button>
+        </form>
+        <div class="sheet-status" id="pinStatus" aria-live="polite"></div>
+        <div class="pin-helpers">
+          <button type="button" class="btn btn-ghost" id="pinShowBtn">Show PIN again</button>
+          <button type="button" class="btn btn-ghost" id="pinLegacyBtn">Try legacy mode</button>
+        </div>
+        <div class="sheet-actions">
+          <button type="button" class="btn btn-ghost" id="pinBackBtn">Choose another TV</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-ghost" id="pinDiagBtn">Diagnostics</button>
+          <button type="button" class="btn btn-ghost" id="pinCancelBtn">Cancel</button>
+        </div>
+      </div>
       <div class="tv-step" id="tvStepDiag" hidden>
         <p class="sheet-text" id="diagIntro">Send a screenshot of this page to the developer.</p>
         <div class="sheet-actions">

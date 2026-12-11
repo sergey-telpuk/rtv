@@ -374,6 +374,20 @@ button { font: inherit; color: inherit; }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.error { background: rgba(120, 20, 32, .85); border-color: rgba(255, 77, 94, .6); }
+.toast.has-action.show { pointer-events: auto; }
+.toast-link {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .4);
+  background: rgba(255, 255, 255, .14);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.toast-link:hover { background: rgba(255, 255, 255, .24); }
 
 .screen-message {
   position: absolute;
@@ -861,6 +875,48 @@ body.in-app .screen-message { justify-content: flex-end; padding-bottom: 9%; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(91, 140, 255, .25); } }
 .pair-title { margin: 0; font-size: 16px; text-align: center; }
 .pair-text { text-align: center; }
+.pin-preview {
+  display: flex;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(10, 12, 18, .85);
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--accent);
+}
+.pin-preview span {
+  display: inline-block;
+  width: 20px;
+  text-align: center;
+}
+.pin-preview span + span { margin-left: 6px; }
+.pin-form {
+  display: flex;
+  align-items: center;
+}
+.pin-input {
+  flex: 1;
+  min-width: 0;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: #0c1018;
+  color: var(--text);
+  font: inherit;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 8px;
+  text-align: center;
+}
+.pin-input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.pin-form .btn { height: 46px; margin-left: 8px; padding: 0 20px; }
+.pin-helpers {
+  display: flex;
+  flex-wrap: wrap;
+}
+.pin-helpers .btn { flex: 1; min-width: 130px; }
+.pin-helpers .btn + .btn { margin-left: 8px; }
 .tv-diag-help { font-size: 12px; }
 .diag-text {
   margin: 0;
