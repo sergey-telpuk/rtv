@@ -21,7 +21,7 @@
     KEY_POWER: 'Power', KEY_VOLUP: 'Volume +', KEY_VOLDOWN: 'Volume -', KEY_MUTE: 'Mute',
     KEY_CHUP: 'Channel +', KEY_CHDOWN: 'Channel -', KEY_SOURCE: 'Source',
     KEY_UP: 'Up', KEY_DOWN: 'Down', KEY_LEFT: 'Left', KEY_RIGHT: 'Right',
-    KEY_ENTER: 'OK', KEY_RETURN: 'Back', KEY_HOME: 'Home', KEY_MENU: 'Menu',
+    KEY_ENTER: 'OK', KEY_RETURN: 'Back', KEY_HOME: 'Home', KEY_MENU: 'Menu', KEY_CONTENTS: 'Smart Hub',
   };
   const REPEATABLE = new Set(['KEY_VOLUP', 'KEY_VOLDOWN', 'KEY_CHUP', 'KEY_CHDOWN', 'KEY_UP', 'KEY_DOWN', 'KEY_LEFT', 'KEY_RIGHT']);
   const SOURCES = ['TV', 'HDMI 1', 'HDMI 2', 'USB'];
@@ -73,10 +73,14 @@
     pinForm: $('pinForm'), pinInput: $('pinInput'), pinSubmitBtn: $('pinSubmitBtn'), pinStatus: $('pinStatus'),
     pinShowBtn: $('pinShowBtn'), pinLegacyBtn: $('pinLegacyBtn'), pinBackBtn: $('pinBackBtn'),
     pinDiagBtn: $('pinDiagBtn'), pinCancelBtn: $('pinCancelBtn'),
+    powerBtn: $('powerBtn'), powerLabel: $('powerLabel'),
+    kbSheet: $('keyboardSheet'), kbForm: $('kbForm'), kbInput: $('kbInput'), kbSend: $('kbSend'),
+    kbHint: $('kbHint'), kbStatus: $('kbStatus'), kbLive: $('kbLive'),
+    kbBackspace: $('kbBackspace'), kbClear: $('kbClear'), kbEnter: $('kbEnter'),
   };
   const APP_NAMES = { youtube: 'YouTube' };
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
-  const APP_CLOSING_KEYS = new Set(['KEY_POWER', 'KEY_RETURN', 'KEY_HOME', 'KEY_SOURCE', 'KEY_CHUP', 'KEY_CHDOWN']);
+  const APP_CLOSING_KEYS = new Set(['KEY_POWER', 'KEY_RETURN', 'KEY_HOME', 'KEY_CONTENTS', 'KEY_SOURCE', 'KEY_CHUP', 'KEY_CHDOWN']);
 
   // ---------- Built-in demo TV (mirrors the Go mock driver) ----------
 
@@ -102,7 +106,7 @@
     snapshot(key) {
       const s = this.state;
       const snap = {
-        driver: 'demo', live: true, seq: this.seq,
+        driver: 'demo', live: true, seq: this.seq, caps: { text: 'supported', powerOffOnly: false },
         state: {
           power: s.power, volume: s.volume, muted: s.muted, channel: s.channel, source: SOURCES[s.sourceIdx],
           app: s.app || '', video: s.video || null,
@@ -184,6 +188,14 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key }),
       });
+    }
+
+    sendText(text, commit) {
+      return this.request('api/text', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, commit: !!commit }),
+      }, false);
     }
 
     launch(app, video) {
@@ -310,8 +322,22 @@
     return !!(currentTV && (currentTV.needsPin || (currentTV.tv && currentTV.tv.driver === 'samsung_encrypted')));
   }
 
+  // Power and keyboard behaviour depend on the TV driver, which changes when another TV is chosen.
+  let capsToken = 0;
+  async function refreshCaps() {
+    const api = backend;
+    if (!api || mode !== 'api') return;
+    const token = ++capsToken;
+    try {
+      const s = await api.state();
+      if (token !== capsToken || api !== backend) return;
+      updateCaps(Object.assign({}, lastSnap || {}, { caps: s.caps }));
+    } catch (_) { /* the next state update brings the capabilities */ }
+  }
+
   function updateAppHeader(snap) {
     if (appMode) {
+      refreshCaps();
       if (isTVConnected()) {
         setMode('live', `Connected · ${tvName() || 'TV'}`);
       } else if (currentTV && currentTV.configured) {
@@ -394,6 +420,7 @@
 
   function render(snap) {
     lastSnap = snap;
+    updateCaps(snap);
     const s = snap.state;
     if (!snap.live || !s) {
       el.tv.dataset.power = 'on';
@@ -450,8 +477,43 @@
       let label = snap.label || KEY_LABELS[snap.key] || snap.key;
       if (snap.state && !snap.state.power && snap.key !== 'KEY_POWER') label += ' · TV is off';
       if (snap.key === 'KEY_POWER' && snap.state) label = snap.state.power ? 'Power on' : 'Power off';
+      else if (snap.key === 'KEY_POWER' && powerOffOnly()) label = 'Turning the TV off';
       showToast(label);
     }
+  }
+
+  // ---------- TV capabilities, Power confirm ----------
+
+  const POWER_CONFIRM_MS = 3000;
+  let powerArmTimer = 0;
+
+  function caps() { return (lastSnap && lastSnap.caps) || {}; }
+  function powerOffOnly() { return !!caps().powerOffOnly; }
+
+  function disarmPower() {
+    clearTimeout(powerArmTimer);
+    powerArmTimer = 0;
+    el.powerBtn.classList.remove('confirming');
+    el.powerLabel.textContent = powerOffOnly() ? 'Turn off TV' : 'Power';
+  }
+
+  // TVs that cannot be switched on again over the network need a second tap before they are turned off.
+  function confirmPower() {
+    if (!powerOffOnly()) return true;
+    if (powerArmTimer) { disarmPower(); return true; }
+    el.powerBtn.classList.add('confirming');
+    el.powerLabel.textContent = 'Tap again to turn off';
+    powerArmTimer = setTimeout(disarmPower, POWER_CONFIRM_MS);
+    return false;
+  }
+
+  function updateCaps(snap) {
+    lastSnap = snap;
+    const off = powerOffOnly();
+    el.powerBtn.setAttribute('aria-label', off ? 'Turn off TV' : 'Power');
+    el.powerBtn.title = off ? 'Turn off TV (P, press twice)' : 'Power (P)';
+    if (!powerArmTimer) el.powerLabel.textContent = off ? 'Turn off TV' : 'Power';
+    if (!off && powerArmTimer) disarmPower();
   }
 
   // ---------- Connection management ----------
@@ -574,6 +636,7 @@
 
   async function press(key, button) {
     if (el.remote.getAttribute('aria-disabled') === 'true') return;
+    if (key === 'KEY_POWER' && !confirmPower()) { haptic(); return; }
     haptic();
     if (mode === 'demo') {
       apply(demo.press(key), false);
@@ -715,15 +778,16 @@
     Enter: 'KEY_ENTER', Backspace: 'KEY_RETURN', Escape: 'KEY_RETURN',
     '+': 'KEY_VOLUP', '=': 'KEY_VOLUP', '-': 'KEY_VOLDOWN', _: 'KEY_VOLDOWN',
     PageUp: 'KEY_CHUP', PageDown: 'KEY_CHDOWN',
-    m: 'KEY_MUTE', p: 'KEY_POWER', s: 'KEY_SOURCE', h: 'KEY_HOME', Tab: 'KEY_MENU',
+    m: 'KEY_MUTE', p: 'KEY_POWER', s: 'KEY_SOURCE', h: 'KEY_HOME', a: 'KEY_CONTENTS', Tab: 'KEY_MENU',
   };
 
   document.addEventListener('keydown', (e) => {
-    if (el.settings.open || el.searchSheet.open || el.tvSheet.open || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (el.settings.open || el.searchSheet.open || el.kbSheet.open || el.tvSheet.open || e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (k === '/') { e.preventDefault(); openSearch(); return; }
+    if (k === 'k') { e.preventDefault(); openKeyboard(); return; }
     if (k === 'y') { e.preventDefault(); if (e.repeat) return; launchApp('youtube', null, el.remote.querySelector('[data-app="youtube"]')); return; }
     const key = KEYMAP[k];
     if (!key) return;
@@ -830,6 +894,104 @@
   $('searchBtn').addEventListener('click', openSearch);
   $('closeSearchBtn').addEventListener('click', () => el.searchSheet.close());
   el.searchSheet.addEventListener('click', (e) => { if (e.target === el.searchSheet) el.searchSheet.close(); });
+
+  // ---------- Keyboard: type on the TV with the phone's keyboard ----------
+
+  const KB_HINTS = {
+    supported: 'Open a search box on the TV, then type here. Send puts the whole text into the TV\'s field.',
+    experimental: 'Experimental on this TV: Samsung\'s 2014\u20132015 protocol has no documented text input, so the TV may ignore it. If nothing shows up in the TV\'s field after Send, this TV cannot be typed on from the phone.',
+    unsupported: 'This TV doesn\'t accept text from the phone.',
+  };
+  const KB_LIVE_MS = 280;
+  const kb = { pending: null, busy: false, liveTimer: 0 };
+
+  function kbSupport() {
+    const t = caps().text;
+    return t === 'supported' || t === 'experimental' ? t : 'unsupported';
+  }
+
+  function setKbStatus(text, isError) {
+    el.kbStatus.textContent = text;
+    el.kbStatus.classList.toggle('error', !!isError);
+  }
+
+  function openKeyboard() {
+    if (el.remote.getAttribute('aria-disabled') === 'true') return;
+    const support = kbSupport();
+    const usable = support !== 'unsupported';
+    el.kbHint.textContent = KB_HINTS[support];
+    el.kbHint.classList.toggle('kb-warn', support !== 'supported');
+    for (const node of [el.kbInput, el.kbSend, el.kbBackspace, el.kbClear, el.kbEnter, el.kbLive]) node.disabled = !usable;
+    el.kbLive.parentNode.classList.toggle('disabled', !usable);
+    setKbStatus('');
+    el.kbSheet.showModal();
+    if (usable) el.kbInput.focus();
+  }
+
+  async function sendTextOnce(job) {
+    if (mode === 'demo') { demo.text = job.text; return; }
+    if (mode !== 'api' || !backend) throw new Error('Not connected to a TV server.');
+    await backend.sendText(job.text, job.commit);
+  }
+
+  // Live typing coalesces: only the newest text is sent while a request is in flight.
+  async function kbPush(text, commit) {
+    kb.pending = { text, commit: commit || !!(kb.pending && kb.pending.commit) };
+    if (kb.busy) return;
+    kb.busy = true;
+    while (kb.pending) {
+      const job = kb.pending;
+      kb.pending = null;
+      try {
+        await sendTextOnce(job);
+        setKbStatus(job.commit ? 'Sent to the TV.' : 'Typed on the TV.');
+      } catch (err) {
+        setKbStatus(err.message || 'Could not send the text.', true);
+      }
+    }
+    kb.busy = false;
+  }
+
+  el.kbForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    clearTimeout(kb.liveTimer);
+    haptic();
+    kbPush(el.kbInput.value, true);
+  });
+
+  el.kbInput.addEventListener('input', () => {
+    if (!el.kbLive.checked) return;
+    clearTimeout(kb.liveTimer);
+    kb.liveTimer = setTimeout(() => kbPush(el.kbInput.value, false), KB_LIVE_MS);
+  });
+
+  el.kbBackspace.addEventListener('click', () => {
+    clearTimeout(kb.liveTimer);
+    el.kbInput.value = Array.from(el.kbInput.value).slice(0, -1).join('');
+    kbPush(el.kbInput.value, false);
+    el.kbInput.focus();
+  });
+
+  el.kbClear.addEventListener('click', () => {
+    clearTimeout(kb.liveTimer);
+    el.kbInput.value = '';
+    kbPush('', false);
+    el.kbInput.focus();
+  });
+
+  el.kbEnter.addEventListener('click', async () => {
+    try {
+      if (mode === 'api' && backend) apply(await backend.press('KEY_ENTER'), false);
+      else if (mode === 'demo') apply(demo.press('KEY_ENTER'), false);
+      setKbStatus('Enter pressed on the TV.');
+    } catch (err) {
+      setKbStatus(err.message || 'Could not press Enter.', true);
+    }
+  });
+
+  $('keyboardBtn').addEventListener('click', openKeyboard);
+  $('closeKeyboardBtn').addEventListener('click', () => el.kbSheet.close());
+  el.kbSheet.addEventListener('click', (e) => { if (e.target === el.kbSheet) el.kbSheet.close(); });
 
   // ---------- Android app: find, choose and pair the TV ----------
 
