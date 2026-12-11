@@ -52,6 +52,10 @@ android {
             storePassword = System.getenv("RTV_KEYSTORE_PASSWORD") ?: "rtv-remote"
             keyAlias = System.getenv("RTV_KEY_ALIAS") ?: "rtv"
             keyPassword = System.getenv("RTV_KEY_PASSWORD") ?: "rtv-remote"
+            // Sign with every scheme: some vendor installers (MIUI) reject v2-only APKs as "invalid".
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 

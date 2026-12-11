@@ -50,6 +50,7 @@ jobs:
       - name: Build Android app
         run: |
           gradle -p android --no-daemon assembleRelease -PrtvVersion="$TAG"
+          android/verify-apk.sh android/app/build/outputs/apk/release/app-release.apk
           cp android/app/build/outputs/apk/release/app-release.apk dist/rtv-remote.apk
           cd dist && sha256sum rtv-* > SHA256SUMS && cat SHA256SUMS
 
