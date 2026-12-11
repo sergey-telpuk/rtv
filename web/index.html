@@ -20,174 +20,117 @@
           <div class="brand-sub" id="modeLabel">Connecting…</div>
         </div>
       </div>
-      <button class="icon-btn" id="settingsBtn" type="button" aria-label="Settings" title="Settings">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.07 7.07 0 0 0 .05-.94 7.07 7.07 0 0 0-.05-.94l2.03-1.58a.49.49 0 0 0 .12-.62l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54A.48.48 0 0 0 13.93 2h-3.86a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.71 8.47a.48.48 0 0 0 .12.62l2.03 1.58a7.3 7.3 0 0 0 0 1.88l-2.03 1.58a.49.49 0 0 0-.12.62l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.25.41.48.41h3.86c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.62l-2.03-1.58ZM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2Z"/></svg>
-      </button>
+      <button class="icon-btn" id="settingsBtn" type="button" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.07 7.07 0 0 0 .05-.94 7.07 7.07 0 0 0-.05-.94l2.03-1.58a.49.49 0 0 0 .12-.62l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54A.48.48 0 0 0 13.93 2h-3.86a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.71 8.47a.48.48 0 0 0 .12.62l2.03 1.58a7.3 7.3 0 0 0 0 1.88l-2.03 1.58a.49.49 0 0 0-.12.62l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.25.41.48.41h3.86c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.62l-2.03-1.58ZM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2Z"/></svg></button>
     </header>
 
-    <section class="tv-wrap" aria-label="TV preview">
-      <div class="tv" id="tv" data-power="off">
-        <div class="tv-screen" id="screen">
-          <div class="screen-content">
-            <div class="channel-art" id="channelArt">
-              <div class="art-orb art-orb-a"></div>
-              <div class="art-orb art-orb-b"></div>
-              <div class="art-grid"></div>
-              <div class="art-title" id="artTitle">Channel 1</div>
-            </div>
-            <div class="yt-art" id="ytArt">
-              <div class="yt-home">
-                <div class="yt-bar"><svg viewBox="0 0 28 20" width="26" height="18" aria-hidden="true"><rect width="28" height="20" rx="5" fill="#ff0033"/><path d="M11 5.5v9l8-4.5z" fill="#fff"/></svg><span>YouTube</span></div>
-                <div class="yt-grid">
-                  <span></span><span></span><span></span><span></span><span></span><span></span>
-                </div>
-              </div>
-              <div class="yt-player">
-                <div class="yt-thumb" id="ytThumb"></div>
-                <div class="yt-player-info">
-                  <div class="yt-now"><svg viewBox="0 0 28 20" width="18" height="13" aria-hidden="true"><rect width="28" height="20" rx="5" fill="#ff0033"/><path d="M11 5.5v9l8-4.5z" fill="#fff"/></svg><span>Now playing</span></div>
-                  <div class="yt-title" id="ytTitle"></div>
-                  <div class="yt-progress"><div class="yt-progress-fill"></div></div>
-                </div>
-              </div>
-            </div>
-            <div class="source-art" id="sourceArt">
-              <svg viewBox="0 0 24 24" width="42" height="42" aria-hidden="true"><path fill="currentColor" d="M21 3H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5v2h8v-2h5a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm0 14H3V5h18v12Z"/></svg>
-              <div class="source-name" id="sourceName">HDMI 1</div>
-              <div class="source-hint">No signal</div>
-            </div>
-
-            <div class="osd osd-top">
-              <div class="osd-channel" id="osdChannel">
-                <span class="osd-ch-num" id="chNum">1</span>
-                <span class="osd-ch-label">CH</span>
-              </div>
-              <div class="osd-right">
-                <span class="osd-chip" id="sourceChip">TV</span>
-                <span class="osd-mute" id="muteIcon" title="Muted">
-                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63Zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06A6.99 6.99 0 0 1 19 12ZM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3ZM12 4 9.91 6.09 12 8.18V4Z"/></svg>
-                </span>
-              </div>
-            </div>
-
-            <div class="osd osd-bottom">
-              <svg class="vol-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.47 4.47 0 0 0 16.5 12Z"/></svg>
-              <div class="vol-bar"><div class="vol-fill" id="volFill"></div></div>
-              <span class="vol-num" id="volNum">20</span>
-            </div>
-          </div>
-
-          <div class="toast" id="toast" role="status" aria-live="polite"></div>
-          <div class="screen-message" id="screenMessage" hidden>
-            <div class="screen-message-title" id="screenMessageTitle"></div>
-            <div class="screen-message-text" id="screenMessageText"></div>
-          </div>
-          <div class="screen-glare"></div>
-        </div>
-        <div class="tv-chin">
-          <span class="tv-logo">SAMSUNG</span>
-          <span class="tv-led" id="led" title="Standby LED"></span>
-        </div>
-      </div>
-      <div class="tv-stand"><div class="tv-neck"></div><div class="tv-foot"></div></div>
-    </section>
+    <div class="notice" id="notice" hidden>
+      <div class="notice-title" id="noticeTitle"></div>
+      <div class="notice-text" id="noticeText"></div>
+    </div>
 
     <section class="remote" id="remote" aria-label="Remote control">
-      <div class="remote-row remote-top">
-        <button class="rbtn rbtn-power" id="powerBtn" data-key="KEY_POWER" aria-label="Power" title="Power (P)">
-          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M13 3h-2v10h2V3Zm4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12a7 7 0 1 1-11.42-5.42L6.17 5.17A8.93 8.93 0 0 0 3 12a9 9 0 0 0 18 0 8.93 8.93 0 0 0-3.17-6.83Z"/></svg>
-          <span id="powerLabel">Power</span>
-        </button>
-        <button class="rbtn rbtn-pill" data-key="KEY_SOURCE" title="Source (S)">
-          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M21 3H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5v2h8v-2h5a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm0 14H3V5h18v12Z"/></svg>
-          <span>Source</span>
-        </button>
-      </div>
-
-      <div class="remote-row remote-hub">
-        <button class="rbtn rbtn-hub" data-key="KEY_CONTENTS" aria-label="Apps and Smart Hub" title="Apps / Smart Hub (A)">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M4 4h6v6H4V4Zm10 0h6v6h-6V4ZM4 14h6v6H4v-6Zm10 0h6v6h-6v-6Z"/></svg>
-          <span>Apps / Smart Hub</span>
-        </button>
-      </div>
-
-      <div class="remote-row remote-apps">
-        <button class="rbtn rbtn-app rbtn-youtube" data-app="youtube" aria-label="Open YouTube" title="Open YouTube (Y)">
-          <svg viewBox="0 0 28 20" width="18" height="13" aria-hidden="true"><rect width="28" height="20" rx="5" fill="#ff0033"/><path d="M11 5.5v9l8-4.5z" fill="#fff"/></svg>
+      <div class="hub-row">
+        <button class="rbtn big-yt" data-app="youtube" aria-label="Open YouTube" title="Open YouTube (Y)">
+          <svg viewBox="0 0 28 20" width="40" height="28" aria-hidden="true"><rect width="28" height="20" rx="5" fill="#ff0033"/><path d="M11 5.5v9l8-4.5z" fill="#fff"/></svg>
           <span>YouTube</span>
         </button>
-        <button class="rbtn rbtn-app" type="button" id="searchBtn" aria-label="Search YouTube" title="Search YouTube (/)">
-          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16a6.47 6.47 0 0 0 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5Zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14Z"/></svg>
+        <button class="rbtn big-hub" id="hubBtn" data-key="KEY_CONTENTS" aria-label="Smart Hub" title="Smart Hub (A)">
+          <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M4 4h6v6H4V4Zm10 0h6v6h-6V4ZM4 14h6v6H4v-6Zm10 0h6v6h-6v-6Z"/></svg>
+          <span>Smart Hub</span>
+        </button>
+      </div>
+
+      <div class="card timer-card app-only" id="timerCard">
+        <div class="timer-idle" id="timerIdle">
+          <div class="timer-head">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M15 1H9v2h6V1zm-4 13h2V8h-2v6zm8.03-6.61 1.42-1.42c-.43-.51-.9-.99-1.41-1.41l-1.42 1.42A8.962 8.962 0 0 0 12 4c-4.97 0-9 4.03-9 9s4.02 9 9 9a8.994 8.994 0 0 0 7.03-14.61zM12 20c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></svg>
+            <span class="timer-title">Viewing timer</span>
+            <span class="timer-hint" id="timerHint">Off</span>
+          </div>
+          <div class="chips" id="timerChips" role="group" aria-label="Timer length"></div>
+          <button type="button" class="btn btn-primary timer-start" id="timerStartBtn" hidden>Start timer now</button>
+        </div>
+        <div class="timer-run" id="timerRun" hidden>
+          <div class="timer-head">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M15 1H9v2h6V1zm-4 13h2V8h-2v6zm8.03-6.61 1.42-1.42c-.43-.51-.9-.99-1.41-1.41l-1.42 1.42A8.962 8.962 0 0 0 12 4c-4.97 0-9 4.03-9 9s4.02 9 9 9a8.994 8.994 0 0 0 7.03-14.61zM12 20c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></svg>
+            <span class="timer-title" id="timerRunTitle">Time left</span>
+            <span class="timer-hint" id="timerRunMode"></span>
+          </div>
+          <div class="timer-clock" id="timerClock" aria-live="off">--:--</div>
+          <div class="timer-bar"><div class="timer-bar-fill" id="timerBar"></div></div>
+          <div class="timer-actions">
+            <button type="button" class="btn btn-ghost" id="timerCancelBtn">Cancel</button>
+            <button type="button" class="btn btn-primary" id="timerPlusBtn">+5 min</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="pair-row">
+        <button class="rbtn wide-btn" type="button" id="searchBtn" aria-label="Search YouTube" title="Search YouTube (/)">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16a6.47 6.47 0 0 0 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5Zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14Z"/></svg>
           <span>Search</span>
         </button>
-        <button class="rbtn rbtn-app" type="button" id="keyboardBtn" aria-label="Type on the TV with the phone keyboard" title="Keyboard (K)">
-          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2Zm-9 3h2v2h-2V8Zm0 3h2v2h-2v-2ZM8 8h2v2H8V8Zm0 3h2v2H8v-2Zm-1 2H5v-2h2v2Zm0-3H5V8h2v2Zm9 7H8v-2h8v2Zm0-4h-2v-2h2v2Zm0-3h-2V8h2v2Zm3 3h-2v-2h2v2Zm0-3h-2V8h2v2Z"/></svg>
+        <button class="rbtn wide-btn" type="button" id="keyboardBtn" aria-label="Type on the TV with the phone keyboard" title="Keyboard (K)">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2Zm-9 3h2v2h-2V8Zm0 3h2v2h-2v-2ZM8 8h2v2H8V8Zm0 3h2v2H8v-2Zm-1 2H5v-2h2v2Zm0-3H5V8h2v2Zm9 7H8v-2h8v2Zm0-4h-2v-2h2v2Zm0-3h-2V8h2v2Zm3 3h-2v-2h2v2Zm0-3h-2V8h2v2Z"/></svg>
           <span>Keyboard</span>
         </button>
       </div>
 
-      <div class="rockers">
-        <div class="rocker" aria-label="Volume">
-          <button class="rbtn rocker-btn" data-key="KEY_VOLUP" aria-label="Volume up" title="Volume + (+)">+</button>
-          <span class="rocker-label">VOL</span>
-          <button class="rbtn rocker-btn" data-key="KEY_VOLDOWN" aria-label="Volume down" title="Volume − (−)">−</button>
-        </div>
-        <button class="rbtn rbtn-mute" data-key="KEY_MUTE" aria-label="Mute" title="Mute (M)">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63Zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06A6.99 6.99 0 0 1 19 12ZM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3ZM12 4 9.91 6.09 12 8.18V4Z"/></svg>
-          <span>Mute</span>
-        </button>
-        <div class="rocker" aria-label="Channel">
-          <button class="rbtn rocker-btn" data-key="KEY_CHUP" aria-label="Channel up" title="Channel + (PageUp)">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>
-          </button>
-          <span class="rocker-label">CH</span>
-          <button class="rbtn rocker-btn" data-key="KEY_CHDOWN" aria-label="Channel down" title="Channel − (PageDown)">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
-          </button>
-        </div>
-      </div>
-
-      <div class="dpad" aria-label="Navigation">
-        <button class="rbtn dpad-btn dpad-up" data-key="KEY_UP" aria-label="Up" title="Up (↑)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg></button>
-        <button class="rbtn dpad-btn dpad-left" data-key="KEY_LEFT" aria-label="Left" title="Left (←)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M15.41 16.59 10.83 12l4.58-4.59L14 6l-6 6 6 6z"/></svg></button>
+      <div class="dpad" role="group" aria-label="Direction pad">
+        <button class="rbtn dpad-btn dpad-up" data-key="KEY_UP" aria-label="Up" title="Up (↑)"><svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><path fill="currentColor" d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg></button>
+        <button class="rbtn dpad-btn dpad-left" data-key="KEY_LEFT" aria-label="Left" title="Left (←)"><svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><path fill="currentColor" d="M15.41 16.59 10.83 12l4.58-4.59L14 6l-6 6 6 6z"/></svg></button>
         <button class="rbtn dpad-ok" data-key="KEY_ENTER" aria-label="OK" title="OK (Enter)">OK</button>
-        <button class="rbtn dpad-btn dpad-right" data-key="KEY_RIGHT" aria-label="Right" title="Right (→)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z"/></svg></button>
-        <button class="rbtn dpad-btn dpad-down" data-key="KEY_DOWN" aria-label="Down" title="Down (↓)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></button>
+        <button class="rbtn dpad-btn dpad-right" data-key="KEY_RIGHT" aria-label="Right" title="Right (→)"><svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><path fill="currentColor" d="M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z"/></svg></button>
+        <button class="rbtn dpad-btn dpad-down" data-key="KEY_DOWN" aria-label="Down" title="Down (↓)"><svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><path fill="currentColor" d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></button>
       </div>
 
-      <div class="remote-row remote-bottom">
-        <button class="rbtn rbtn-round" data-key="KEY_RETURN" aria-label="Back" title="Back (Backspace)">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12.5 8c-2.65 0-5.05 1-6.9 2.6L2 7v9h9l-3.62-3.62A7.93 7.93 0 0 1 12.5 10.5c3.54 0 6.55 2.31 7.6 5.5l2.37-.78A10.53 10.53 0 0 0 12.5 8Z"/></svg>
-          <span>Back</span>
-        </button>
-        <button class="rbtn rbtn-round" data-key="KEY_HOME" aria-label="Home" title="Home (H)">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-          <span>Home</span>
-        </button>
-        <button class="rbtn rbtn-round" data-key="KEY_MENU" aria-label="Menu" title="Menu (Tab)">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 18h18v-2H3v2Zm0-5h18v-2H3v2Zm0-7v2h18V6H3Z"/></svg>
-          <span>Menu</span>
-        </button>
+      <button class="rbtn back-btn" data-key="KEY_RETURN" aria-label="Back" title="Back (Backspace)">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M12.5 8c-2.65 0-5.05 1-6.9 2.6L2 7v9h9l-3.62-3.62A7.93 7.93 0 0 1 12.5 10.5c3.54 0 6.55 2.31 7.6 5.5l2.37-.78A10.53 10.53 0 0 0 12.5 8Z"/></svg>
+        <span>Back</span>
+      </button>
+
+      <div class="grid4" role="group" aria-label="Playback">
+        <button class="rbtn tile" data-key="KEY_REWIND" aria-label="Rewind" title="Rewind"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M11 18V6l-8.5 6 8.5 6zm.5-6 8.5 6V6l-8.5 6z"/></svg></button>
+        <button class="rbtn tile" data-key="KEY_PLAY" aria-label="Play" title="Play"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></button>
+        <button class="rbtn tile" data-key="KEY_PAUSE" aria-label="Pause" title="Pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></button>
+        <button class="rbtn tile" data-key="KEY_FF" aria-label="Fast-forward" title="Fast-forward"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z"/></svg></button>
       </div>
 
-      <div class="remote-brand">SAMSUNG</div>
+      <div class="grid3" role="group" aria-label="Volume">
+        <button class="rbtn tile" data-key="KEY_VOLDOWN" aria-label="Volume down" title="Volume − (−)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M18.5 12A4.5 4.5 0 0 0 16 7.97v8.05A4.47 4.47 0 0 0 18.5 12ZM5 9v6h4l5 5V4L9 9H5Z"/></svg></button>
+        <button class="rbtn tile" data-key="KEY_MUTE" aria-label="Mute" title="Mute (M)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63Zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06A6.99 6.99 0 0 1 19 12ZM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3ZM12 4 9.91 6.09 12 8.18V4Z"/></svg></button>
+        <button class="rbtn tile" data-key="KEY_VOLUP" aria-label="Volume up" title="Volume + (+)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.47 4.47 0 0 0 16.5 12ZM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg></button>
+      </div>
+
+      <div class="foot-row">
+        <button class="rbtn foot-btn" type="button" id="moreBtn" aria-label="More" title="More">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
+          <span>More</span>
+        </button>
+        <button class="rbtn foot-btn foot-power" id="powerBtn" data-key="KEY_POWER" aria-label="Turn off TV" title="Turn off TV (P)">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M13 3h-2v10h2V3Zm4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12a7 7 0 1 1-11.42-5.42L6.17 5.17A8.93 8.93 0 0 0 3 12a9 9 0 0 0 18 0 8.93 8.93 0 0 0-3.17-6.83Z"/></svg>
+          <span id="powerLabel">Turn off TV</span>
+        </button>
+      </div>
     </section>
 
-    <p class="hint" id="hint">Tip: on a keyboard use arrows, Enter, +/−, M, P, S, H and Backspace.</p>
+    <p class="hint" id="hint">Tip: on a keyboard use arrows, Enter, +/−, M, P, Y, K and Backspace.</p>
   </div>
 
   <dialog class="sheet sheet-search" id="searchSheet">
     <div class="sheet-body">
       <div class="search-head">
         <h2><svg viewBox="0 0 28 20" width="24" height="17" aria-hidden="true"><rect width="28" height="20" rx="5" fill="#ff0033"/><path d="M11 5.5v9l8-4.5z" fill="#fff"/></svg> Search YouTube</h2>
-        <button type="button" class="icon-btn" id="closeSearchBtn" aria-label="Close">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
-        </button>
+        <button type="button" class="icon-btn" id="closeSearchBtn" aria-label="Close"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
       </div>
       <form class="search-form" id="searchForm">
         <input type="search" id="searchInput" placeholder="Search videos…" autocomplete="off" enterkeyhint="search" maxlength="200">
         <button type="submit" class="btn btn-primary" id="searchSubmit">Search</button>
       </form>
+      <div class="search-timer app-only" id="searchTimer">
+        <span class="search-timer-label" id="searchTimerLabel">Timer</span>
+        <div class="chips" id="searchTimerChips" role="group" aria-label="Timer length"></div>
+      </div>
       <div class="search-status" id="searchStatus"></div>
       <ul class="search-results" id="searchResults"></ul>
     </div>
@@ -214,6 +157,117 @@
       <label class="kb-live"><input type="checkbox" id="kbLive"><span>Send as I type</span></label>
       <div class="sheet-status" id="kbStatus" aria-live="polite"></div>
     </div>
+  </dialog>
+
+
+  <dialog class="sheet sheet-more" id="moreSheet">
+    <div class="sheet-body">
+      <div class="search-head">
+        <h2>More</h2>
+        <button type="button" class="icon-btn" id="closeMoreBtn" aria-label="Close"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
+      </div>
+
+      <section class="more-section">
+        <h3>Smart Hub button</h3>
+        <p class="sheet-text">If the Smart Hub button does nothing on your TV, try another key. The TV gives no feedback.</p>
+        <div class="seg" id="hubKeySeg" role="group" aria-label="Smart Hub key">
+          <button type="button" class="seg-btn" data-hubkey="KEY_CONTENTS">Contents</button>
+          <button type="button" class="seg-btn" data-hubkey="KEY_SMARTHUB">Smart Hub</button>
+          <button type="button" class="seg-btn" data-hubkey="KEY_W_LINK">W-Link</button>
+        </div>
+      </section>
+
+      <section class="more-section">
+        <h3>TV keys</h3>
+        <div class="grid3 small-grid">
+          <button class="rbtn chip-btn" data-key="KEY_SOURCE" type="button">Source</button>
+          <button class="rbtn chip-btn" data-key="KEY_MENU" type="button">Menu</button>
+          <button class="rbtn chip-btn" data-key="KEY_EXIT" type="button">Exit</button>
+        </div>
+        <p class="sheet-text more-sub">Picture, sound and info: only if your TV accepts them.</p>
+        <div class="grid3 small-grid">
+          <button class="rbtn chip-btn" data-key="KEY_PMODE" type="button">Picture mode</button>
+          <button class="rbtn chip-btn" data-key="KEY_SMODE" type="button">Sound mode</button>
+          <button class="rbtn chip-btn" data-key="KEY_INFO" type="button">Info</button>
+        </div>
+      </section>
+
+      <section class="more-section app-only" id="appsSection">
+        <h3>Other TV apps</h3>
+        <p class="sheet-text" id="appsStatus">Looking for apps on your TV…</p>
+        <div class="app-list" id="appList"></div>
+      </section>
+
+      <section class="more-section app-only">
+        <h3>Sleep timer (minutes)</h3>
+        <p class="sheet-text">Turns the TV off after the chosen time (it cannot be switched on again from the phone).</p>
+        <div class="chips" id="sleepChips" role="group" aria-label="Sleep timer length"></div>
+        <label class="kb-live"><input type="checkbox" id="timerPowerOff"><span>Turn the TV off when the viewing timer ends</span></label>
+      </section>
+
+      <section class="more-section app-only">
+        <h3>Photos and videos</h3>
+        <p class="sheet-text" id="castHint">Old Samsung TVs play H.264 MP4 video and JPEG photos reliably. HEVC (H.265), MKV, WebM and many phone-made videos may not play.</p>
+        <div class="sheet-actions">
+          <button type="button" class="btn btn-primary" id="castPickBtn">Send photo / video</button>
+          <button type="button" class="btn btn-ghost" id="mirrorBtn" hidden>Screen mirroring</button>
+        </div>
+        <input type="file" id="castFile" accept="video/*,image/*,audio/*" hidden>
+        <div class="cast-panel" id="castPanel" hidden>
+          <div class="cast-name" id="castName"></div>
+          <div class="cast-pos" id="castPos"></div>
+          <div class="grid4 small-grid">
+            <button type="button" class="rbtn chip-btn" id="castBack">−10 s</button>
+            <button type="button" class="rbtn chip-btn" id="castPause">Pause</button>
+            <button type="button" class="rbtn chip-btn" id="castPlay">Play</button>
+            <button type="button" class="rbtn chip-btn" id="castFwd">+10 s</button>
+          </div>
+          <button type="button" class="btn btn-ghost cast-stop" id="castStop">Stop casting</button>
+        </div>
+        <div class="sheet-status" id="castStatus" aria-live="polite"></div>
+      </section>
+
+      <section class="more-section app-only">
+        <h3>Viewing</h3>
+        <div class="usage-line" id="moreUsage">…</div>
+        <div class="sheet-actions">
+          <button type="button" class="btn btn-ghost" id="historyBtn">History</button>
+        </div>
+        <label class="kb-live" id="keepAliveRow" hidden><input type="checkbox" id="keepAlive"><span>Keep checking the TV in the background</span></label>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog class="sheet sheet-search" id="historySheet">
+    <div class="sheet-body">
+      <div class="search-head">
+        <h2>History</h2>
+        <button type="button" class="icon-btn" id="closeHistoryBtn" aria-label="Close"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
+      </div>
+      <div class="usage-card" id="historyUsage"></div>
+      <p class="sheet-text history-note" id="historyNote"></p>
+      <div class="history-list" id="historyList"></div>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-ghost" id="historyClearBtn">Clear history</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-ghost" id="historyRefreshBtn">Refresh</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="sheet" id="timerSheet">
+    <form method="dialog" class="sheet-body" id="timerForm">
+      <h2>Custom timer</h2>
+      <label class="field">
+        <span>Minutes</span>
+        <input type="number" id="timerMinutes" inputmode="numeric" min="1" max="720" step="1" value="25">
+      </label>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-ghost" id="timerCustomCancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">Set</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog class="sheet sheet-search" id="tvSheet">
@@ -308,6 +362,7 @@
     </form>
   </dialog>
 
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="toast banner" id="banner" role="alert" aria-live="assertive"></div>
   <script src="app.js"></script>
 </body>

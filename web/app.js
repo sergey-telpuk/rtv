@@ -18,15 +18,18 @@
   })();
 
   const KEY_LABELS = {
-    KEY_POWER: 'Power', KEY_VOLUP: 'Volume +', KEY_VOLDOWN: 'Volume -', KEY_MUTE: 'Mute',
-    KEY_CHUP: 'Channel +', KEY_CHDOWN: 'Channel -', KEY_SOURCE: 'Source',
+    KEY_POWER: 'Power', KEY_VOLUP: 'Volume +', KEY_VOLDOWN: 'Volume -', KEY_MUTE: 'Mute', KEY_SOURCE: 'Source',
     KEY_UP: 'Up', KEY_DOWN: 'Down', KEY_LEFT: 'Left', KEY_RIGHT: 'Right',
-    KEY_ENTER: 'OK', KEY_RETURN: 'Back', KEY_HOME: 'Home', KEY_MENU: 'Menu', KEY_CONTENTS: 'Smart Hub',
+    KEY_ENTER: 'OK', KEY_RETURN: 'Back', KEY_MENU: 'Menu', KEY_CONTENTS: 'Smart Hub', KEY_SMARTHUB: 'Smart Hub', KEY_W_LINK: 'Smart Hub',
+    KEY_PLAY: 'Play', KEY_PAUSE: 'Pause', KEY_REWIND: 'Rewind', KEY_FF: 'Fast-forward', KEY_EXIT: 'Exit',
+    KEY_PMODE: 'Picture mode', KEY_SMODE: 'Sound mode', KEY_INFO: 'Info',
   };
-  const REPEATABLE = new Set(['KEY_VOLUP', 'KEY_VOLDOWN', 'KEY_CHUP', 'KEY_CHDOWN', 'KEY_UP', 'KEY_DOWN', 'KEY_LEFT', 'KEY_RIGHT']);
-  const SOURCES = ['TV', 'HDMI 1', 'HDMI 2', 'USB'];
+  const REPEATABLE = new Set(['KEY_VOLUP', 'KEY_VOLDOWN', 'KEY_UP', 'KEY_DOWN', 'KEY_LEFT', 'KEY_RIGHT', 'KEY_REWIND', 'KEY_FF']);
+  const SMART_HUB_KEYS = ['KEY_CONTENTS', 'KEY_SMARTHUB', 'KEY_W_LINK'];
   const STORAGE_API = 'rtv.apiBase';
   const STORAGE_DEMO = 'rtv.demoState';
+  const STORAGE_TIMER = 'rtv.timerDefault';
+  const STORAGE_HUB = 'rtv.hubKey';
 
   const STORAGE_LINK = 'rtv.linkKey';
 
@@ -55,14 +58,10 @@
 
   const $ = (id) => document.getElementById(id);
   const el = {
-    tv: $('tv'), modeLabel: $('modeLabel'), remote: $('remote'), toast: $('toast'), banner: $('banner'),
-    chNum: $('chNum'), osdChannel: $('osdChannel'), artTitle: $('artTitle'),
-    sourceChip: $('sourceChip'), sourceName: $('sourceName'),
-    volFill: $('volFill'), volNum: $('volNum'), osdBottom: document.querySelector('.osd-bottom'),
-    msg: $('screenMessage'), msgTitle: $('screenMessageTitle'), msgText: $('screenMessageText'),
+    modeLabel: $('modeLabel'), remote: $('remote'), toast: $('toast'), banner: $('banner'),
+    notice: $('notice'), noticeTitle: $('noticeTitle'), noticeText: $('noticeText'),
     settings: $('settings'), settingsForm: $('settingsForm'), apiInput: $('apiInput'),
     settingsStatus: $('settingsStatus'),
-    ytThumb: $('ytThumb'), ytTitle: $('ytTitle'),
     searchSheet: $('searchSheet'), searchForm: $('searchForm'), searchInput: $('searchInput'),
     searchSubmit: $('searchSubmit'), searchStatus: $('searchStatus'), searchResults: $('searchResults'),
     tvSheet: $('tvSheet'), tvStepFind: $('tvStepFind'), tvStepPair: $('tvStepPair'), tvStepPin: $('tvStepPin'), tvStatus: $('tvStatus'),
@@ -73,14 +72,15 @@
     pinForm: $('pinForm'), pinInput: $('pinInput'), pinSubmitBtn: $('pinSubmitBtn'), pinStatus: $('pinStatus'),
     pinShowBtn: $('pinShowBtn'), pinLegacyBtn: $('pinLegacyBtn'), pinBackBtn: $('pinBackBtn'),
     pinDiagBtn: $('pinDiagBtn'), pinCancelBtn: $('pinCancelBtn'),
-    powerBtn: $('powerBtn'), powerLabel: $('powerLabel'),
+    powerBtn: $('powerBtn'), powerLabel: $('powerLabel'), hubBtn: $('hubBtn'),
     kbSheet: $('keyboardSheet'), kbForm: $('kbForm'), kbInput: $('kbInput'), kbSend: $('kbSend'),
     kbHint: $('kbHint'), kbStatus: $('kbStatus'), kbLive: $('kbLive'),
     kbBackspace: $('kbBackspace'), kbClear: $('kbClear'), kbEnter: $('kbEnter'),
+    moreSheet: $('moreSheet'), historySheet: $('historySheet'), timerSheet: $('timerSheet'),
   };
   const APP_NAMES = { youtube: 'YouTube' };
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
-  const APP_CLOSING_KEYS = new Set(['KEY_POWER', 'KEY_RETURN', 'KEY_HOME', 'KEY_CONTENTS', 'KEY_SOURCE', 'KEY_CHUP', 'KEY_CHDOWN']);
+  const APP_CLOSING_KEYS = new Set(['KEY_POWER', 'KEY_RETURN', 'KEY_EXIT', 'KEY_CONTENTS', 'KEY_SMARTHUB', 'KEY_W_LINK', 'KEY_SOURCE']);
 
   // ---------- Built-in demo TV (mirrors the Go mock driver) ----------
 
@@ -95,7 +95,7 @@
     }
 
     reset(persist = true) {
-      this.state = { power: true, volume: 20, muted: false, channel: 1, sourceIdx: 0, app: '', video: null };
+      this.state = { power: true, volume: 20, muted: false, app: '', video: null };
       if (persist) this.save();
     }
 
@@ -107,10 +107,7 @@
       const s = this.state;
       const snap = {
         driver: 'demo', live: true, seq: this.seq, caps: { text: 'supported', powerOffOnly: false },
-        state: {
-          power: s.power, volume: s.volume, muted: s.muted, channel: s.channel, source: SOURCES[s.sourceIdx],
-          app: s.app || '', video: s.video || null,
-        },
+        state: { power: s.power, volume: s.volume, muted: s.muted, channel: 1, source: 'TV', app: s.app || '', video: s.video || null },
       };
       if (key) { snap.key = key; snap.label = KEY_LABELS[key] || key; }
       return snap;
@@ -132,16 +129,12 @@
       const s = this.state;
       this.seq++;
       if (!s.power && key !== 'KEY_POWER') return this.snapshot(key);
-
       if (APP_CLOSING_KEYS.has(key)) { s.app = ''; s.video = null; }
       switch (key) {
         case 'KEY_POWER': s.power = !s.power; break;
         case 'KEY_VOLUP': s.volume = Math.min(100, s.volume + 1); s.muted = false; break;
         case 'KEY_VOLDOWN': s.volume = Math.max(0, s.volume - 1); break;
         case 'KEY_MUTE': s.muted = !s.muted; break;
-        case 'KEY_CHUP': s.channel++; break;
-        case 'KEY_CHDOWN': s.channel = Math.max(1, s.channel - 1); break;
-        case 'KEY_SOURCE': s.sourceIdx = (s.sourceIdx + 1) % SOURCES.length; break;
         default: break;
       }
       this.save();
@@ -199,12 +192,25 @@
     }
 
     launch(app, video) {
+      const extra = video ? {
+        videoId: video.id, title: video.title, channel: video.channel || '', thumbnail: video.thumbnail || '', duration: video.duration || '',
+      } : {};
       return this.request('api/app', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(Object.assign({ app }, video ? { videoId: video.id, title: video.title } : {})),
+        body: JSON.stringify(Object.assign({ app }, extra)),
       });
     }
+
+    json(method, path, body) {
+      return this.request(path, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }, false);
+    }
+
+    getJSON(path) { return this.request(path, {}, false); }
 
     async search(query) {
       const body = await this.request(`api/youtube/search?q=${encodeURIComponent(query)}`, {}, false);
@@ -276,9 +282,11 @@
             while ((idx = buf.indexOf('\n\n')) !== -1) {
               const chunk = buf.slice(0, idx);
               buf = buf.slice(idx + 2);
-              const data = chunk.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('\n');
+              const lines = chunk.split('\n');
+              const evName = (lines.find((l) => l.startsWith('event:')) || 'event: state').slice(6).trim();
+              const data = lines.filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('\n');
               if (data) {
-                try { onEvent(JSON.parse(data)); } catch (_) { /* skip malformed event */ }
+                try { onEvent(JSON.parse(data), evName); } catch (_) { /* skip malformed event */ }
               }
             }
           }
@@ -355,13 +363,14 @@
     el.modeLabel.textContent = text;
   }
 
-  function showMessage(title, text) {
-    el.msgTitle.textContent = title;
-    el.msgText.textContent = text;
-    el.msg.hidden = false;
+  function showMessage(title, text, kind) {
+    el.noticeTitle.textContent = title;
+    el.noticeText.textContent = text;
+    el.notice.dataset.kind = kind || '';
+    el.notice.hidden = false;
   }
 
-  function hideMessage() { el.msg.hidden = true; }
+  function hideMessage() { el.notice.hidden = true; }
 
   function setRemoteEnabled(on) { el.remote.setAttribute('aria-disabled', on ? 'false' : 'true'); }
 
@@ -370,8 +379,8 @@
     for (const node of [el.toast, el.banner]) node.classList.remove('show', 'has-action', 'dismissible', 'error');
   }
 
-  // Errors go to a full-width banner outside the small TV screen so long messages are never clipped.
-  function showToast(text, isError, action) {
+  // Errors go to a full-width banner so long messages are never clipped. holdMs keeps a plain toast longer.
+  function showToast(text, isError, action, holdMs) {
     hideToast();
     const host = isError ? el.banner : el.toast;
     const box = document.createElement('div');
@@ -407,13 +416,7 @@
     host.classList.toggle('error', !!isError);
     host.classList.add('show');
     const readMs = Math.min(20000, 2500 + String(text).length * 70);
-    toastTimer = setTimeout(hideToast, isError || action ? Math.max(5500, readMs) : 1300);
-  }
-
-  function retrigger(node, cls) {
-    node.classList.remove(cls);
-    void node.offsetWidth;
-    node.classList.add(cls);
+    toastTimer = setTimeout(hideToast, isError || action ? Math.max(5500, readMs) : (holdMs || 1300));
   }
 
   let lastSnap = null;
@@ -421,51 +424,13 @@
   function render(snap) {
     lastSnap = snap;
     updateCaps(snap);
-    const s = snap.state;
-    if (!snap.live || !s) {
-      el.tv.dataset.power = 'on';
-      el.tv.dataset.muted = 'false';
-      el.tv.dataset.source = 'tv';
-      if (appMode) {
-        if (tvName() && isTVConnected()) {
-          showMessage(tvName(), 'The TV does not report its state, so this picture stays still. Buttons go straight to your TV and show up here.');
-        } else if (tvName()) {
-          showMessage(`${tvName()} · Not connected`, (currentTV && currentTV.lastError) || 'Tap the gear icon to pair or run diagnostics.');
-        } else {
-          showMessage('No TV selected', 'Tap the gear icon to find your TV.');
-        }
-      } else {
-        showMessage(`Connected to ${snap.driver} TV`, 'Live state is only available with the mock driver. Key presses are sent to your TV and shown here as notifications.');
-      }
+    if (!snap.live && appMode) {
+      if (tvName() && isTVConnected()) hideMessage();
+      else if (tvName()) showMessage(`${tvName()} · Not connected`, (currentTV && currentTV.lastError) || 'Tap the gear icon to pair or run diagnostics.', 'error');
+      else showMessage('No TV selected', 'Tap the gear icon to find your TV.');
       return;
     }
     hideMessage();
-    el.tv.dataset.power = s.power ? 'on' : 'off';
-    el.tv.dataset.muted = String(!!s.muted);
-    el.tv.dataset.source = s.source === 'TV' ? 'tv' : 'external';
-    el.tv.style.setProperty('--hue', String((s.channel * 47 + 200) % 360));
-    el.chNum.textContent = String(s.channel);
-    el.artTitle.textContent = `Channel ${s.channel}`;
-    el.sourceChip.textContent = s.source;
-    el.sourceName.textContent = s.source;
-    const video = s.app && s.video && VIDEO_ID.test(s.video.id) ? s.video : null;
-    el.tv.dataset.app = s.app === 'YouTube' ? 'youtube' : '';
-    el.tv.dataset.video = String(!!video);
-    if (video) {
-      el.ytTitle.textContent = video.title || video.id;
-      el.ytThumb.style.backgroundImage = `url("https://i.ytimg.com/vi/${video.id}/hqdefault.jpg")`;
-    }
-    el.volFill.style.width = `${Math.max(0, Math.min(100, s.volume))}%`;
-    el.volNum.textContent = String(s.volume);
-
-    if (prev && s.power) {
-      if (prev.channel !== s.channel) retrigger(el.osdChannel, 'bump');
-      if (prev.volume !== s.volume) {
-        retrigger(el.osdBottom, 'flash');
-        setTimeout(() => el.osdBottom.classList.remove('flash'), 600);
-      }
-    }
-    prev = Object.assign({}, s);
   }
 
   function apply(snap, initial) {
@@ -476,13 +441,16 @@
     if (snap.key && !initial) {
       let label = snap.label || KEY_LABELS[snap.key] || snap.key;
       if (snap.state && !snap.state.power && snap.key !== 'KEY_POWER') label += ' · TV is off';
-      if (snap.key === 'KEY_POWER' && snap.state) label = snap.state.power ? 'Power on' : 'Power off';
-      else if (snap.key === 'KEY_POWER' && powerOffOnly()) label = 'Turning the TV off';
+      if (snap.key === 'KEY_POWER') {
+        if (snap.note) { showToast(snap.note, false, null, 7000); return; }
+        if (snap.state) label = snap.state.power ? 'Power on' : 'Power off';
+        else if (powerOffOnly()) label = 'Power-off sent';
+      }
       showToast(label);
     }
   }
 
-  // ---------- TV capabilities, Power confirm ----------
+  // ---------- TV capabilities, Turn off TV confirm ----------
 
   const POWER_CONFIRM_MS = 3000;
   let powerArmTimer = 0;
@@ -494,12 +462,11 @@
     clearTimeout(powerArmTimer);
     powerArmTimer = 0;
     el.powerBtn.classList.remove('confirming');
-    el.powerLabel.textContent = powerOffOnly() ? 'Turn off TV' : 'Power';
+    el.powerLabel.textContent = 'Turn off TV';
   }
 
-  // TVs that cannot be switched on again over the network need a second tap before they are turned off.
+  // Turning the TV off from the phone is a one-way street on Orsay TVs, so it needs a second tap.
   function confirmPower() {
-    if (!powerOffOnly()) return true;
     if (powerArmTimer) { disarmPower(); return true; }
     el.powerBtn.classList.add('confirming');
     el.powerLabel.textContent = 'Tap again to turn off';
@@ -509,11 +476,9 @@
 
   function updateCaps(snap) {
     lastSnap = snap;
-    const off = powerOffOnly();
-    el.powerBtn.setAttribute('aria-label', off ? 'Turn off TV' : 'Power');
-    el.powerBtn.title = off ? 'Turn off TV (P, press twice)' : 'Power (P)';
-    if (!powerArmTimer) el.powerLabel.textContent = off ? 'Turn off TV' : 'Power';
-    if (!off && powerArmTimer) disarmPower();
+    el.powerBtn.setAttribute('aria-label', 'Turn off TV');
+    el.powerBtn.title = 'Turn off TV (P, press twice)';
+    if (!powerArmTimer) el.powerLabel.textContent = 'Turn off TV';
   }
 
   // ---------- Connection management ----------
@@ -560,7 +525,8 @@
         setRemoteEnabled(true);
         if (appMode && !currentTV.configured) openTvSheet(true);
         else if (appMode && !isTVConnected()) openTvSheet(true, needsPinTV() ? 'pin' : 'pair');
-        api.stream((ev) => apply(ev, false), async () => {
+        if (appMode) initAppFeatures();
+        api.stream((ev, name) => (name === 'timer' ? onTimerEvent(ev) : apply(ev, false)), async () => {
           if (token !== connectToken) return;
           setMode('error', 'Reconnecting…');
           try {
@@ -569,21 +535,20 @@
               const info = await api.tvInfo(true).catch(() => null);
               if (info && typeof info.configured === 'boolean') currentTV = info;
             }
-            if (token === connectToken) { apply(s, true); updateAppHeader(s); }
+            if (token === connectToken) { apply(s, true); updateAppHeader(s); if (appMode) refreshTimer(); }
           } catch (_) { /* next stream attempt retries */ }
         });
         return;
       } catch (err) {
         if (token !== connectToken) return;
-        el.tv.dataset.power = 'off';
         setRemoteEnabled(false);
         if (err.status === 401 || err.status === 403) {
           setMode('error', err.status === 403 ? 'Access denied' : 'Not authorized');
-          showMessage(err.status === 403 ? 'Access denied' : 'Sign-in required', err.message);
+          showMessage(err.status === 403 ? 'Access denied' : 'Sign-in required', err.message, 'error');
           return;
         }
         setMode('error', 'API unavailable');
-        showMessage('Cannot connect to the TV server', `${err.message} Retrying… Open Settings to change the API URL or switch to the demo TV.`);
+        showMessage('Cannot connect to the TV server', `${err.message} Retrying… Open Settings to change the API URL or switch to the demo TV.`, 'error');
         await sleep(5000);
         if (token !== connectToken) return;
       }
@@ -637,6 +602,7 @@
   async function press(key, button) {
     if (el.remote.getAttribute('aria-disabled') === 'true') return;
     if (key === 'KEY_POWER' && !confirmPower()) { haptic(); return; }
+    if (key === 'KEY_POWER') disarmPower();
     haptic();
     if (mode === 'demo') {
       apply(demo.press(key), false);
@@ -700,6 +666,7 @@
       if (mode !== 'api' || !backend) return false;
       if (button) button.classList.add('pending');
       apply(await backend.launch(slug, video), false);
+      onLaunched(slug, video);
       return true;
     } catch (err) {
       const msg = err.message || 'Request failed';
@@ -730,7 +697,7 @@
   let lastPointerAt = 0;
   window.addEventListener('pointerup', () => { lastPointerAt = Date.now(); }, true);
 
-  el.remote.addEventListener('pointerdown', (e) => {
+  function onRemotePointerDown(e) {
     lastPointerAt = Date.now();
     const appBtn = e.target.closest('[data-app]');
     if (appBtn && e.button <= 0) {
@@ -760,16 +727,20 @@
     };
     window.addEventListener('pointerup', release);
     window.addEventListener('pointercancel', release);
-  });
+  }
+  el.remote.addEventListener('pointerdown', onRemotePointerDown);
+  el.moreSheet.addEventListener('pointerdown', onRemotePointerDown);
 
   // Keyboard activation of a focused button (pointer presses are handled above).
-  el.remote.addEventListener('click', (e) => {
+  function onRemoteClick(e) {
     if (e.detail !== 0 || Date.now() - lastPointerAt < 1000) return;
     const appBtn = e.target.closest('[data-app]');
     if (appBtn) launchApp(appBtn.dataset.app, null, appBtn);
     const btn = e.target.closest('[data-key]');
     if (btn) press(btn.dataset.key, btn);
-  });
+  }
+  el.remote.addEventListener('click', onRemoteClick);
+  el.moreSheet.addEventListener('click', onRemoteClick);
 
   el.remote.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -777,12 +748,11 @@
     ArrowUp: 'KEY_UP', ArrowDown: 'KEY_DOWN', ArrowLeft: 'KEY_LEFT', ArrowRight: 'KEY_RIGHT',
     Enter: 'KEY_ENTER', Backspace: 'KEY_RETURN', Escape: 'KEY_RETURN',
     '+': 'KEY_VOLUP', '=': 'KEY_VOLUP', '-': 'KEY_VOLDOWN', _: 'KEY_VOLDOWN',
-    PageUp: 'KEY_CHUP', PageDown: 'KEY_CHDOWN',
-    m: 'KEY_MUTE', p: 'KEY_POWER', s: 'KEY_SOURCE', h: 'KEY_HOME', a: 'KEY_CONTENTS', Tab: 'KEY_MENU',
+    m: 'KEY_MUTE', p: 'KEY_POWER', a: 'KEY_CONTENTS',
   };
 
   document.addEventListener('keydown', (e) => {
-    if (el.settings.open || el.searchSheet.open || el.kbSheet.open || el.tvSheet.open || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (anySheetOpen() || e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -793,12 +763,12 @@
     if (!key) return;
     if (k === 'Enter' && document.activeElement && document.activeElement.matches('[data-key], [data-app]')) return;
     e.preventDefault();
-    const btn = el.remote.querySelector(`[data-key="${key}"]`);
+    const btn = key === 'KEY_CONTENTS' ? el.hubBtn : el.remote.querySelector(`[data-key="${key}"]`);
     if (btn) {
       btn.classList.add('pressed');
       setTimeout(() => btn.classList.remove('pressed'), 120);
     }
-    press(key, btn);
+    press(key === 'KEY_CONTENTS' ? hubKey : key, btn);
   });
 
   // ---------- YouTube search ----------
@@ -819,6 +789,7 @@
     } else if (!el.searchResults.children.length) {
       setSearchStatus('Find a video and tap it to play on the TV.');
     }
+    renderSearchTimerLabel();
     el.searchSheet.showModal();
     if (!demoMode) {
       el.searchInput.focus();
@@ -858,7 +829,7 @@
       btn.addEventListener('click', async () => {
         if (btn.classList.contains('pending')) return;
         btn.classList.add('pending');
-        const ok = await launchApp('youtube', { id: v.id, title: v.title }, null);
+        const ok = await launchApp('youtube', { id: v.id, title: v.title, channel: v.channel, thumbnail: v.thumbnail, duration: v.duration }, null);
         btn.classList.remove('pending');
         if (ok) {
           el.searchResults.querySelectorAll('.playing').forEach((n) => n.classList.remove('playing'));
@@ -992,6 +963,525 @@
   $('keyboardBtn').addEventListener('click', openKeyboard);
   $('closeKeyboardBtn').addEventListener('click', () => el.kbSheet.close());
   el.kbSheet.addEventListener('click', (e) => { if (e.target === el.kbSheet) el.kbSheet.close(); });
+
+  // ---------- Android bridge (all optional) ----------
+
+  function bridge(fn, ...args) {
+    try {
+      const b = window.RTVAndroid;
+      if (b && b[fn]) return b[fn](...args);
+    } catch (_) { /* the bridge is best effort */ }
+    return undefined;
+  }
+  function hasBridge(fn) { return !!(window.RTVAndroid && window.RTVAndroid[fn]); }
+
+  const tzMinutes = () => -new Date().getTimezoneOffset();
+
+  function fmtDuration(sec) {
+    const m = Math.round(sec / 60);
+    if (sec > 0 && m < 1) return 'under 1 min';
+    if (m < 60) return `${m} min`;
+    const h = Math.floor(m / 60);
+    const r = m % 60;
+    return r ? `${h} h ${String(r).padStart(2, '0')} min` : `${h} h`;
+  }
+
+  function fmtAgo(ms) {
+    const sec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (sec < 90) return 'just now';
+    if (sec < 3600) return `${Math.round(sec / 60)} min ago`;
+    if (sec < 86400) return `${fmtDuration(sec)} ago`;
+    return `${Math.round(sec / 86400)} d ago`;
+  }
+
+  function anySheetOpen() {
+    return [el.settings, el.searchSheet, el.kbSheet, el.tvSheet, el.moreSheet, el.historySheet, el.timerSheet].some((d) => d.open);
+  }
+
+  // ---------- Smart Hub key ----------
+
+  let hubKey = 'KEY_CONTENTS';
+
+  function applyHubKey(key) {
+    if (SMART_HUB_KEYS.indexOf(key) < 0) return;
+    hubKey = key;
+    el.hubBtn.dataset.key = key;
+    for (const b of document.querySelectorAll('[data-hubkey]')) b.classList.toggle('on', b.dataset.hubkey === key);
+  }
+
+  function chooseHubKey(key) {
+    applyHubKey(key);
+    try { localStorage.setItem(STORAGE_HUB, key); } catch (_) { /* storage may be unavailable */ }
+    if (appMode && backend) backend.json('POST', 'api/settings', { smartHubKey: key }).catch(() => {});
+    showToast(`Smart Hub button now sends ${key.replace('KEY_', '')}`);
+  }
+
+  try { applyHubKey(localStorage.getItem(STORAGE_HUB) || 'KEY_CONTENTS'); } catch (_) { applyHubKey('KEY_CONTENTS'); }
+  $('hubKeySeg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-hubkey]');
+    if (b) chooseHubKey(b.dataset.hubkey);
+  });
+
+  // ---------- Viewing timer ----------
+
+  const TIMER_PRESETS = [15, 30, 45, 60];
+  const SLEEP_PRESETS = [15, 30, 60, 90];
+  let timerDefault = 0;
+  try { timerDefault = Math.max(0, Math.min(720, Number(localStorage.getItem(STORAGE_TIMER)) || 0)); } catch (_) { timerDefault = 0; }
+  let timerState = null;
+  let timerSkew = 0;
+  let timerClockTimer = 0;
+  let timerCustomTarget = null;
+
+  const timerEls = {
+    card: $('timerCard'), idle: $('timerIdle'), run: $('timerRun'), chips: $('timerChips'), hint: $('timerHint'),
+    start: $('timerStartBtn'), clock: $('timerClock'), bar: $('timerBar'), runTitle: $('timerRunTitle'), runMode: $('timerRunMode'),
+    cancel: $('timerCancelBtn'), plus: $('timerPlusBtn'), searchChips: $('searchTimerChips'), searchLabel: $('searchTimerLabel'),
+    form: $('timerForm'), minutes: $('timerMinutes'), sleepChips: $('sleepChips'),
+  };
+
+  function timerActive() { return !!(timerState && timerState.active); }
+
+  function setTimerDefault(minutes) {
+    timerDefault = minutes;
+    try { localStorage.setItem(STORAGE_TIMER, String(minutes)); } catch (_) { /* storage may be unavailable */ }
+    renderTimerChips();
+    renderTimer();
+  }
+
+  function makeChip(label, on, onClick) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `chip${on ? ' on' : ''}`;
+    b.textContent = label;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function fillTimerChips(host) {
+    const custom = timerDefault > 0 && TIMER_PRESETS.indexOf(timerDefault) < 0;
+    const nodes = [makeChip('Off', timerDefault === 0, () => setTimerDefault(0))];
+    for (const m of TIMER_PRESETS) nodes.push(makeChip(String(m), timerDefault === m, () => setTimerDefault(m)));
+    nodes.push(makeChip(custom ? `${timerDefault}` : '…', custom, () => openCustomTimer(null)));
+    host.replaceChildren(...nodes);
+  }
+
+  function renderTimerChips() {
+    fillTimerChips(timerEls.chips);
+    fillTimerChips(timerEls.searchChips);
+    const sleep = SLEEP_PRESETS.map((m) => makeChip(String(m), false, () => startTimer(m, 'sleep', 'Sleep timer')));
+    sleep.push(makeChip('…', false, () => openCustomTimer('sleep')));
+    timerEls.sleepChips.replaceChildren(...sleep);
+  }
+
+  function openCustomTimer(mode) {
+    timerCustomTarget = mode;
+    timerEls.minutes.value = String(timerDefault > 0 && TIMER_PRESETS.indexOf(timerDefault) < 0 ? timerDefault : 25);
+    el.timerSheet.showModal();
+    timerEls.minutes.focus();
+    timerEls.minutes.select();
+  }
+
+  timerEls.form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const m = Math.round(Number(timerEls.minutes.value));
+    el.timerSheet.close();
+    if (!(m >= 1 && m <= 720)) { showToast('Enter 1 to 720 minutes', true); return; }
+    if (timerCustomTarget === 'sleep') startTimer(m, 'sleep', 'Sleep timer');
+    else setTimerDefault(m);
+  });
+  $('timerCustomCancel').addEventListener('click', () => el.timerSheet.close());
+
+  function remainingMs() {
+    if (!timerActive()) return 0;
+    return Math.max(0, timerState.endsAtMs - (Date.now() + timerSkew));
+  }
+
+  function fmtClock(ms) {
+    const total = Math.ceil(ms / 1000);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const sec = total % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(sec).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
+  function renderTimer() {
+    const active = timerActive();
+    timerEls.idle.hidden = active;
+    timerEls.run.hidden = !active;
+    timerEls.card.classList.toggle('warn', active && !!timerState.warned);
+    if (!active) {
+      timerEls.hint.textContent = timerDefault > 0 ? `${timerDefault} min on the next video` : 'Off';
+      timerEls.start.hidden = timerDefault <= 0;
+      timerEls.start.textContent = `Start ${timerDefault} min timer now`;
+    }
+    renderSearchTimerLabel();
+    if (!active) return;
+    const left = remainingMs();
+    timerEls.clock.textContent = fmtClock(left);
+    const total = Math.max(1, timerState.endsAtMs - timerState.startedAtMs);
+    timerEls.bar.style.width = `${Math.max(0, Math.min(100, (left / total) * 100))}%`;
+    const sleepMode = timerState.mode === 'sleep';
+    timerEls.runTitle.textContent = timerState.firing ? 'Stopping the TV…' : (sleepMode ? 'Sleep timer' : 'Time left');
+    if (sleepMode) timerEls.runMode.textContent = 'turns the TV off';
+    else timerEls.runMode.textContent = timerState.powerOff ? 'stops video, TV off' : 'stops the video';
+    timerEls.cancel.disabled = !!timerState.firing;
+    timerEls.plus.disabled = !!timerState.firing;
+  }
+
+  function renderSearchTimerLabel() {
+    if (timerActive()) timerEls.searchLabel.textContent = `Timer running`;
+    else timerEls.searchLabel.textContent = 'Timer';
+    timerEls.searchChips.hidden = timerActive();
+  }
+
+  function setTimerState(st) {
+    timerState = st && typeof st.active === 'boolean' ? st : null;
+    if (timerState && timerState.nowMs) timerSkew = timerState.nowMs - Date.now();
+    renderTimer();
+    clearInterval(timerClockTimer);
+    timerClockTimer = 0;
+    if (timerActive()) timerClockTimer = setInterval(renderTimer, 1000);
+  }
+
+  function tellAndroidTimer(st) {
+    if (st && st.active) bridge('timerStarted', Math.round(st.endsAtMs), Math.round(st.warnAtMs || 0), st.title || 'Viewing timer');
+  }
+
+  async function refreshTimer() {
+    if (!appMode || !backend) return;
+    try {
+      const st = await backend.getJSON('api/timer');
+      setTimerState(st);
+      tellAndroidTimer(st);
+    } catch (_) { /* the next event brings the state */ }
+  }
+
+  async function startTimer(minutes, mode, title) {
+    if (!appMode || !backend) return false;
+    try {
+      const st = await backend.json('POST', 'api/timer', { minutes, mode, title: title || '' });
+      setTimerState(st);
+      tellAndroidTimer(st);
+      showToast(mode === 'sleep' ? `TV turns off in ${minutes} min` : `Timer started: ${minutes} min`);
+      return true;
+    } catch (err) {
+      showToast(err.message || 'Could not start the timer', true);
+      return false;
+    }
+  }
+
+  async function cancelTimer() {
+    if (!backend) return;
+    try {
+      setTimerState(await backend.json('DELETE', 'api/timer'));
+      bridge('timerCancelled');
+      showToast('Timer cancelled');
+    } catch (err) { showToast(err.message || 'Could not cancel the timer', true); }
+  }
+
+  async function extendTimer() {
+    if (!backend) return;
+    try {
+      const st = await backend.json('POST', 'api/timer/extend', { minutes: 5 });
+      setTimerState(st);
+      tellAndroidTimer(st);
+      showToast('+5 min');
+    } catch (err) { showToast(err.message || 'Could not extend the timer', true); }
+  }
+
+  function onTimerEvent(ev) {
+    if (!ev || !ev.state) return;
+    setTimerState(ev.state);
+    if (ev.kind === 'warning') showToast('1 minute left on the timer', false, null, 6000);
+    if (ev.kind === 'end') {
+      const last = ev.state.last || {};
+      if (last.error) showToast(`Time is up, but the TV did not accept everything: ${last.error}`, true);
+      else showToast(`Time is up — playback stopped${last.powerNote ? `. ${last.powerNote}` : ''}`, false, null, 8000);
+    }
+  }
+
+  // A running timer keeps running when the next video is picked; otherwise the chosen length starts with the video.
+  function onLaunched(slug, video) {
+    if (!appMode || slug !== 'youtube' || timerDefault <= 0 || timerActive()) return;
+    startTimer(timerDefault, 'stop', video ? video.title : 'YouTube');
+  }
+
+  timerEls.cancel.addEventListener('click', cancelTimer);
+  timerEls.plus.addEventListener('click', extendTimer);
+  timerEls.start.addEventListener('click', () => startTimer(timerDefault, 'stop', 'YouTube'));
+  renderTimerChips();
+  renderTimer();
+
+  // ---------- Settings kept by the backend, bridge sync ----------
+
+  async function initAppFeatures() {
+    refreshTimer();
+    try {
+      const st = await backend.getJSON('api/settings');
+      if (SMART_HUB_KEYS.indexOf(st.smartHubKey) >= 0) applyHubKey(st.smartHubKey);
+      $('timerPowerOff').checked = st.timerPowerOff !== false;
+      $('keepAlive').checked = !!st.keepAlive;
+      if (st.keepAlive) bridge('keepAlive', true);
+    } catch (_) { /* defaults stay */ }
+  }
+
+  $('timerPowerOff').addEventListener('change', (e) => {
+    if (backend) backend.json('POST', 'api/settings', { timerPowerOff: e.target.checked }).catch(() => {});
+  });
+  $('keepAlive').addEventListener('change', (e) => {
+    bridge('keepAlive', e.target.checked);
+    if (backend) backend.json('POST', 'api/settings', { keepAlive: e.target.checked }).catch(() => {});
+  });
+
+  // ---------- More ----------
+
+  let moreToken = 0;
+
+  async function loadApps(token) {
+    const status = $('appsStatus');
+    const list = $('appList');
+    list.replaceChildren();
+    status.hidden = false;
+    status.textContent = 'Looking for apps on your TV…';
+    try {
+      const body = await backend.getJSON('api/apps');
+      if (token !== moreToken) return;
+      const apps = Array.isArray(body.apps) ? body.apps : [];
+      if (!apps.length) { status.textContent = 'No other apps answered. Only apps the TV announces over the network show up here.'; return; }
+      status.hidden = true;
+      list.replaceChildren(...apps.map((a) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'rbtn';
+        b.textContent = a.label;
+        b.addEventListener('click', async () => {
+          b.classList.add('pending');
+          const ok = await launchApp(a.slug, null, null);
+          b.classList.remove('pending');
+          if (ok) el.moreSheet.close();
+        });
+        return b;
+      }));
+    } catch (err) {
+      if (token === moreToken) status.textContent = err.message || 'Could not look for apps.';
+    }
+  }
+
+  function usageLines(u) {
+    const last = u.lastYoutubeLaunchAt ? `Last YouTube launch from this app: <b>${fmtAgo(u.lastYoutubeLaunchAt)}</b>` : 'No YouTube launch from this app yet';
+    return `TV on today: <b>${fmtDuration(u.todayMinutes * 60) === 'under 1 min' ? '0 min' : fmtDuration(u.todayMinutes * 60)}</b> · this week: <b>${u.weekMinutes ? fmtDuration(u.weekMinutes * 60) : '0 min'}</b><br>${last}`;
+  }
+
+  async function loadUsage(target, withNote) {
+    try {
+      const u = await backend.getJSON(`api/usage?tz=${tzMinutes()}`);
+      target.innerHTML = usageLines(u) + (withNote ? `<div class="usage-note"></div>` : '');
+      if (withNote) target.querySelector('.usage-note').textContent = u.note || '';
+    } catch (_) { target.textContent = 'Viewing time is not available.'; }
+  }
+
+  function openMore() {
+    if (el.remote.getAttribute('aria-disabled') === 'true') return;
+    const token = ++moreToken;
+    $('mirrorBtn').hidden = !hasBridge('openScreenMirroring');
+    $('keepAliveRow').hidden = !hasBridge('keepAlive');
+    el.moreSheet.showModal();
+    if (appMode && backend) {
+      loadApps(token);
+      loadUsage($('moreUsage'), false);
+      pollCast(true);
+    }
+  }
+
+  $('moreBtn').addEventListener('click', openMore);
+  $('closeMoreBtn').addEventListener('click', () => el.moreSheet.close());
+  el.moreSheet.addEventListener('click', (e) => { if (e.target === el.moreSheet) el.moreSheet.close(); });
+  el.moreSheet.addEventListener('close', () => { moreToken++; clearTimeout(castTimer); castTimer = 0; });
+  $('mirrorBtn').addEventListener('click', () => bridge('openScreenMirroring'));
+
+  // ---------- Send photo / video (DLNA) ----------
+
+  let castTimer = 0;
+  const castEls = { panel: $('castPanel'), name: $('castName'), pos: $('castPos'), status: $('castStatus') };
+
+  function setCastStatus(text, isError) {
+    castEls.status.textContent = text;
+    castEls.status.classList.toggle('error', !!isError);
+  }
+
+  function fmtPos(sec) {
+    const m = Math.floor(sec / 60);
+    return `${m}:${String(sec % 60).padStart(2, '0')}`;
+  }
+
+  async function pollCast(once) {
+    clearTimeout(castTimer);
+    castTimer = 0;
+    if (!el.moreSheet.open || !backend) return;
+    try {
+      const st = await backend.getJSON('api/dlna/status');
+      castEls.panel.hidden = !st.casting;
+      if (st.casting) {
+        castEls.name.textContent = `Now casting: ${st.cast.name}`;
+        const p = st.position || {};
+        const state = { PLAYING: 'Playing', PAUSED_PLAYBACK: 'Paused', STOPPED: 'Stopped', TRANSITIONING: 'Loading…', NO_MEDIA_PRESENT: 'No media' }[p.state] || p.state || '';
+        castEls.pos.textContent = [state, p.durationSec ? `${fmtPos(p.positionSec || 0)} / ${fmtPos(p.durationSec)}` : ''].filter(Boolean).join(' · ');
+        castTimer = setTimeout(() => pollCast(false), 3000);
+        castEls.panel.dataset.pos = String(p.positionSec || 0);
+      }
+    } catch (_) { /* status is optional */ }
+    void once;
+  }
+
+  async function castFileByName(name) {
+    if (!backend) return;
+    setCastStatus(`Sending “${name}” to the TV…`);
+    try {
+      const r = await backend.json('POST', 'api/dlna/cast', { name });
+      setCastStatus(r.hint || 'Sent. If the TV stays black, see the note above.');
+      pollCast(false);
+    } catch (err) {
+      setCastStatus(err.message || 'The TV did not take the file.', true);
+    }
+  }
+
+  window.rtvMediaPicked = (info) => {
+    if (!info || !info.name) return;
+    castFileByName(String(info.name));
+  };
+
+  $('castPickBtn').addEventListener('click', () => {
+    if (hasBridge('pickMedia')) bridge('pickMedia');
+    else $('castFile').click();
+  });
+  $('castFile').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file || !backend) return;
+    setCastStatus(`Uploading “${file.name}”…`);
+    try {
+      await backend.request(`api/dlna/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file }, false);
+      await castFileByName(file.name);
+    } catch (err) { setCastStatus(err.message || 'Upload failed.', true); }
+  });
+
+  async function castControl(action, body) {
+    try {
+      await backend.json('POST', `api/dlna/${action}`, body || {});
+      setCastStatus('');
+    } catch (err) { setCastStatus(err.message || 'The TV did not accept that.', true); }
+    pollCast(false);
+  }
+  $('castPause').addEventListener('click', () => castControl('pause'));
+  $('castPlay').addEventListener('click', () => castControl('play'));
+  $('castStop').addEventListener('click', () => castControl('stop'));
+  $('castBack').addEventListener('click', () => castControl('seek', { seconds: Math.max(0, Number(castEls.panel.dataset.pos || 0) - 10) }));
+  $('castFwd').addEventListener('click', () => castControl('seek', { seconds: Number(castEls.panel.dataset.pos || 0) + 10 }));
+
+  // ---------- History ----------
+
+  const ENDED_BY = {
+    'next-launch': 'until the next launch', 'tv-off': 'until the TV went off', length: 'up to the video length',
+    timer: 'until the timer stopped it', now: 'still counting',
+  };
+  let historyClearTimer = 0;
+
+  function dayLabel(key) {
+    const todayKey = new Date(Date.now() + tzMinutes() * 60000).toISOString().slice(0, 10);
+    const yesterdayKey = new Date(Date.now() + tzMinutes() * 60000 - 86400000).toISOString().slice(0, 10);
+    if (key === todayKey) return 'Today';
+    if (key === yesterdayKey) return 'Yesterday';
+    return new Date(`${key}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  }
+
+  function renderHistory(rep) {
+    $('historyNote').textContent = rep.note || '';
+    const list = $('historyList');
+    if (!rep.entries.length) {
+      list.innerHTML = '';
+      const empty = document.createElement('div');
+      empty.className = 'history-empty';
+      empty.textContent = 'Nothing yet. Videos you start from this app will show up here.';
+      list.appendChild(empty);
+      return;
+    }
+    const nodes = [];
+    const dayOf = (ms) => new Date(ms + tzMinutes() * 60000).toISOString().slice(0, 10);
+    const totals = {};
+    for (const d of rep.days) totals[d.day] = d;
+    let current = '';
+    for (const v of rep.entries) {
+      const key = dayOf(v.startedAtMs);
+      if (key !== current) {
+        current = key;
+        const t = totals[key];
+        const head = document.createElement('div');
+        head.className = 'history-day';
+        const l = document.createElement('div');
+        l.textContent = dayLabel(key);
+        const r = document.createElement('span');
+        r.textContent = t ? `≈ ${fmtDuration(t.totalSec)} · ${t.videos} video${t.videos === 1 ? '' : 's'}` : '';
+        head.append(l, r);
+        nodes.push(head);
+      }
+      const row = document.createElement('div');
+      row.className = 'history-item';
+      const thumb = document.createElement('div');
+      thumb.className = 'search-thumb';
+      if (VIDEO_ID.test(v.videoId)) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.loading = 'lazy';
+        img.src = `https://i.ytimg.com/vi/${v.videoId}/mqdefault.jpg`;
+        thumb.appendChild(img);
+      }
+      const meta = document.createElement('div');
+      const title = document.createElement('div');
+      title.className = 'history-title';
+      title.textContent = v.title || v.videoId;
+      const sub = document.createElement('div');
+      sub.className = 'history-sub';
+      const time = new Date(v.startedAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      sub.textContent = [v.channel, time, `≈ ${fmtDuration(v.watchedSec)} watched (${ENDED_BY[v.endedBy] || v.endedBy})`].filter(Boolean).join(' · ');
+      meta.append(title, sub);
+      row.append(thumb, meta);
+      nodes.push(row);
+    }
+    list.replaceChildren(...nodes);
+  }
+
+  async function openHistory() {
+    if (!backend) return;
+    if (el.moreSheet.open) el.moreSheet.close();
+    el.historySheet.showModal();
+    $('historyList').textContent = 'Loading…';
+    loadUsage($('historyUsage'), true);
+    try {
+      renderHistory(await backend.getJSON(`api/history?tz=${tzMinutes()}`));
+    } catch (err) { $('historyList').textContent = err.message || 'Could not load the history.'; }
+  }
+
+  $('historyBtn').addEventListener('click', openHistory);
+  $('historyRefreshBtn').addEventListener('click', openHistory);
+  $('closeHistoryBtn').addEventListener('click', () => el.historySheet.close());
+  el.historySheet.addEventListener('click', (e) => { if (e.target === el.historySheet) el.historySheet.close(); });
+  $('historyClearBtn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (!historyClearTimer) {
+      btn.textContent = 'Tap again to clear';
+      historyClearTimer = setTimeout(() => { historyClearTimer = 0; btn.textContent = 'Clear history'; }, 3000);
+      return;
+    }
+    clearTimeout(historyClearTimer);
+    historyClearTimer = 0;
+    btn.textContent = 'Clear history';
+    try {
+      renderHistory(await backend.json('DELETE', `api/history?tz=${tzMinutes()}`));
+    } catch (err) { showToast(err.message || 'Could not clear the history', true); }
+  });
 
   // ---------- Android app: find, choose and pair the TV ----------
 
@@ -1398,7 +1888,7 @@
 
   // Hooks for the Android app: hardware volume keys and the system Back button.
   window.rtvPress = (key) => {
-    if (el.tvSheet.open || el.searchSheet.open) return false;
+    if (anySheetOpen()) return false;
     const btn = el.remote.querySelector(`[data-key="${key}"]`);
     if (btn) {
       btn.classList.add('pressed');
@@ -1408,7 +1898,9 @@
     return true;
   };
   window.rtvBack = () => {
-    if (el.searchSheet.open) { el.searchSheet.close(); return true; }
+    for (const sheet of [el.timerSheet, el.historySheet, el.moreSheet, el.kbSheet, el.searchSheet]) {
+      if (sheet.open) { sheet.close(); return true; }
+    }
     if (el.tvSheet.open && !tvSheetRequired) { closeTvSheet(); return true; }
     if (el.settings.open) { el.settings.close(); return true; }
     return false;
@@ -1457,17 +1949,6 @@
     if (value) connect(value);
     else startDemo();
   });
-
-  // Keep focused/scrolled-to remote buttons clear of the sticky TV.
-  const tvWrap = document.querySelector('.tv-wrap');
-  const syncScrollPadding = () => {
-    document.documentElement.style.scrollPaddingTop = `${tvWrap.offsetHeight + 8}px`;
-  };
-  syncScrollPadding();
-  if (window.ResizeObserver) new ResizeObserver(syncScrollPadding).observe(tvWrap);
-  const syncStuck = () => tvWrap.classList.toggle('stuck', window.scrollY > 0 && tvWrap.getBoundingClientRect().top <= 0);
-  window.addEventListener('scroll', syncStuck, { passive: true });
-  syncStuck();
 
   // ---------- Telegram Mini App integration ----------
 
