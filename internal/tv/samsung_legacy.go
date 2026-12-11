@@ -92,6 +92,11 @@ func (l *SamsungLegacyController) SendKey(ctx context.Context, key Key) error {
 	return nil
 }
 
+// LaunchApp is not available on the legacy port 55000 protocol, which only carries key codes.
+func (l *SamsungLegacyController) LaunchApp(ctx context.Context, app App, opts LaunchOptions) error {
+	return fmt.Errorf("%w (samsung_legacy only sends key codes)", ErrAppLaunchUnsupported)
+}
+
 func (l *SamsungLegacyController) Close() error {
 	return nil
 }

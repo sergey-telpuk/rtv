@@ -5,17 +5,24 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sergey-telpuk/rtv/internal/telegram"
 	"github.com/sergey-telpuk/rtv/internal/tv"
+	"github.com/sergey-telpuk/rtv/internal/youtube"
 )
 
 const (
-	callbackKeyPrefix = "key:"
-	pollTimeoutSec    = 30
-	tvActionTimeout   = 15 * time.Second
-	errorRetryDelay   = 3 * time.Second
+	callbackKeyPrefix   = "key:"
+	callbackAppPrefix   = "app:"
+	callbackVideoPrefix = "yt:"
+	ytResultLimit       = 6
+	ytTitleCacheSize    = 200
+	maxButtonTitleRunes = 48
+	pollTimeoutSec      = 30
+	tvActionTimeout     = 15 * time.Second
+	errorRetryDelay     = 3 * time.Second
 )
 
 // Bot handles Telegram updates and dispatches remote commands to a TV controller.
@@ -25,6 +32,10 @@ type Bot struct {
 	allowedUsers map[int64]struct{}
 	logger       *slog.Logger
 	webAppURL    string
+	youtube      youtube.Searcher
+
+	titlesMu sync.Mutex
+	titles   map[string]string
 }
 
 // New creates a new Bot instance.
@@ -42,6 +53,12 @@ func New(api telegram.API, controller tv.Controller, allowedUsers map[int64]stru
 		allowedUsers: allowedCopy,
 		logger:       logger,
 	}
+}
+
+// WithYouTube enables the /yt search command.
+func (b *Bot) WithYouTube(s youtube.Searcher) *Bot {
+	b.youtube = s
+	return b
 }
 
 // WithWebAppURL enables the "Open Remote App" Mini App button on /start and /remote.
@@ -137,6 +154,8 @@ func (b *Bot) handleMessage(ctx context.Context, msg *telegram.Message) {
 		if err := b.api.SendMessage(ctx, msg.Chat.ID, "Samsung TV Remote:", b.keyboard()); err != nil {
 			b.logger.Error("failed to send /remote response", "error", err)
 		}
+	case "/yt":
+		b.handleYouTubeSearch(ctx, msg.Chat.ID, commandArgs(msg.Text))
 	case "/help":
 		if err := b.api.SendMessage(ctx, msg.Chat.ID, helpText(), nil); err != nil {
 			b.logger.Error("failed to send /help response", "error", err)
@@ -155,6 +174,15 @@ func (b *Bot) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) {
 		if err := b.api.AnswerCallbackQuery(ctx, cb.ID, "Access denied", true); err != nil {
 			b.logger.Error("failed to answer unauthorized callback", "error", err)
 		}
+		return
+	}
+
+	switch {
+	case strings.HasPrefix(cb.Data, callbackAppPrefix):
+		b.handleAppCallback(ctx, cb, strings.TrimPrefix(cb.Data, callbackAppPrefix), "")
+		return
+	case strings.HasPrefix(cb.Data, callbackVideoPrefix):
+		b.handleAppCallback(ctx, cb, "youtube", strings.TrimPrefix(cb.Data, callbackVideoPrefix))
 		return
 	}
 
@@ -190,6 +218,122 @@ func (b *Bot) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) {
 	}
 }
 
+func (b *Bot) handleYouTubeSearch(ctx context.Context, chatID int64, query string) {
+	reply := func(text string, markup *telegram.InlineKeyboardMarkup) {
+		if err := b.api.SendMessage(ctx, chatID, text, markup); err != nil {
+			b.logger.Error("failed to send /yt response", "error", err)
+		}
+	}
+	if b.youtube == nil {
+		reply("YouTube search is not available.", nil)
+		return
+	}
+	if query == "" {
+		reply("Usage: /yt <search query>\nExample: /yt lofi hip hop", nil)
+		return
+	}
+
+	searchCtx, cancel := context.WithTimeout(ctx, tvActionTimeout)
+	defer cancel()
+	videos, err := b.youtube.Search(searchCtx, query, ytResultLimit)
+	if err != nil {
+		b.logger.Error("youtube search failed", "query", query, "error", err)
+		reply("YouTube search failed. Please try again later.", nil)
+		return
+	}
+	if len(videos) == 0 {
+		reply(fmt.Sprintf("Nothing found on YouTube for %q.", query), nil)
+		return
+	}
+
+	lines := []string{fmt.Sprintf("YouTube results for %q — tap a video to play it on the TV:", query), ""}
+	rows := make([][]telegram.InlineKeyboardButton, 0, len(videos))
+	for i, v := range videos {
+		b.rememberTitle(v.ID, v.Title)
+		line := fmt.Sprintf("%d. %s", i+1, v.Title)
+		if v.Channel != "" {
+			line += " — " + v.Channel
+		}
+		if v.Duration != "" {
+			line += " (" + v.Duration + ")"
+		}
+		lines = append(lines, line)
+		rows = append(rows, []telegram.InlineKeyboardButton{{
+			Text:         fmt.Sprintf("▶️ %d. %s", i+1, truncateRunes(v.Title, maxButtonTitleRunes)),
+			CallbackData: callbackVideoPrefix + v.ID,
+		}})
+	}
+	reply(strings.Join(lines, "\n"), &telegram.InlineKeyboardMarkup{InlineKeyboard: rows})
+}
+
+func (b *Bot) handleAppCallback(ctx context.Context, cb *telegram.CallbackQuery, slug, videoID string) {
+	app, ok := tv.AppBySlug(slug)
+	if !ok || (videoID != "" && !tv.ValidYouTubeID(videoID)) {
+		_ = b.api.AnswerCallbackQuery(ctx, cb.ID, "Unsupported action", false)
+		return
+	}
+	opts := tv.LaunchOptions{VideoID: videoID, Title: b.title(videoID)}
+
+	actionCtx, cancel := context.WithTimeout(ctx, tvActionTimeout)
+	defer cancel()
+
+	if err := tv.LaunchApp(actionCtx, b.tv, app, opts); err != nil {
+		b.logger.Error("failed to launch app", "app", app.Name, "video_id", videoID, "user_id", cb.From.ID, "error", err)
+		errMsg := fmt.Sprintf("Cannot open %s: %v", app.Name, err)
+		if len(errMsg) > 180 {
+			errMsg = errMsg[:177] + "..."
+		}
+		_ = b.api.AnswerCallbackQuery(ctx, cb.ID, errMsg, true)
+		return
+	}
+
+	b.logger.Info("launched app", "app", app.Name, "video_id", videoID, "user_id", cb.From.ID)
+	answer := app.Name
+	if videoID != "" {
+		answer = "▶️ " + truncateRunes(opts.Title, 150)
+	}
+	if err := b.api.AnswerCallbackQuery(ctx, cb.ID, answer, false); err != nil {
+		b.logger.Error("failed to answer callback", "error", err)
+	}
+}
+
+func (b *Bot) rememberTitle(videoID, title string) {
+	b.titlesMu.Lock()
+	defer b.titlesMu.Unlock()
+	if b.titles == nil || len(b.titles) >= ytTitleCacheSize {
+		b.titles = make(map[string]string)
+	}
+	b.titles[videoID] = title
+}
+
+func (b *Bot) title(videoID string) string {
+	if videoID == "" {
+		return ""
+	}
+	b.titlesMu.Lock()
+	defer b.titlesMu.Unlock()
+	if t, ok := b.titles[videoID]; ok {
+		return t
+	}
+	return videoID
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}
+
+func commandArgs(text string) string {
+	text = strings.TrimSpace(text)
+	if i := strings.IndexAny(text, " \t\n"); i != -1 {
+		return strings.TrimSpace(text[i+1:])
+	}
+	return ""
+}
+
 func parseCommand(text string) string {
 	fields := strings.Fields(strings.TrimSpace(text))
 	if len(fields) == 0 {
@@ -209,12 +353,14 @@ func helpText() string {
 		"Commands:",
 		"/start — welcome message and open remote",
 		"/remote — open the inline remote control",
+		"/yt <query> — search YouTube and play a video on the TV",
 		"/help — show this help message",
 		"",
 		"Available remote buttons:",
 		"• Power, Source, Mute",
 		"• Volume +/-, Channel +/-",
 		"• Arrows, OK, Back, Home, Menu",
+		"• YouTube — open the YouTube app",
 		"",
 		"If the web UI is enabled, tap \"Open Remote App\" for the full remote with a number pad and live TV preview.",
 		"",
@@ -257,6 +403,7 @@ func RemoteKeyboard() *telegram.InlineKeyboardMarkup {
 				btn("↩️ Back", tv.KeyReturn),
 				btn("🏠 Home", tv.KeyHome),
 				btn("☰ Menu", tv.KeyMenu),
+				{Text: "▶️ YouTube", CallbackData: callbackAppPrefix + "youtube"},
 			},
 		},
 	}

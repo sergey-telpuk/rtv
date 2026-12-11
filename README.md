@@ -6,11 +6,13 @@ A Go Telegram bot for controlling a Samsung Smart TV from Telegram using an inte
 
 ## Features
 
-- **Web UI / Telegram Mini App**: a drawn TV preview (power, channel, volume bar, mute, input source, on-screen key toasts) above a realistic remote (power, volume, mute, channels, D-pad + OK, back, home, menu, source, number pad). Opens from the bot's **📱 Open Remote App** button, works in a normal browser, and is published to GitHub Pages with a built-in demo TV.
-- **Inline remote control keyboard**: Power, Source, Mute, Volume `+/-`, Channel `+/-`, directional arrows, `OK`, `Back`, `Home`, `Menu`.
+- **Web UI / Telegram Mini App**: a drawn TV preview (power, channel, volume bar, mute, input source, on-screen key toasts) above a realistic remote (power, volume, mute, channels, D-pad + OK, back, home, menu, source, number pad, YouTube, video search). Opens from the bot's **📱 Open Remote App** button, works in a normal browser, and is published to GitHub Pages with a built-in demo TV.
+- **Inline remote control keyboard**: Power, Source, Mute, Volume `+/-`, Channel `+/-`, directional arrows, `OK`, `Back`, `Home`, `Menu`, `YouTube`.
+- **YouTube**: open the YouTube app on the TV, or search videos (`/yt <query>` in the bot, 🔍 **Search** in the web remote) and play the chosen one on the TV. Search works without an API key; set `YOUTUBE_API_KEY` to use the official YouTube Data API instead.
 - **Bot commands**:
   - `/start` — welcome message and open remote;
   - `/remote` — open the inline remote control;
+  - `/yt <query>` — search YouTube and play a result on the TV;
   - `/help` — show usage and pairing instructions.
 - **Access control**: restricted to Telegram user IDs listed in `ALLOWED_USER_IDS`.
 - **Pluggable `tv.Controller` interface**:
@@ -73,6 +75,7 @@ Make sure the TV and the host running the bot are on the same local network.
 | `WEBAPP_URL` | No | `https://sergey-telpuk.github.io/rtv/` | Public `https://` URL opened by the bot's **Open Remote App** button. Set `off` to hide the button |
 | `PUBLIC_API_URL` | No | — | Public `https://` URL of this app's HTTP server. When set, the button opens `WEBAPP_URL?api=<PUBLIC_API_URL>` so the Mini App controls the real TV instead of the demo |
 | `WEB_CORS_ORIGINS` | No | `https://sergey-telpuk.github.io` | Comma-separated browser origins allowed to call the API (`*` for any) |
+| `YOUTUBE_API_KEY` | No | — | YouTube Data API v3 key for video search. Without it, search uses YouTube's public web client API (no key, no quota) |
 | `WEB_DEV_MODE` | No | `false` | Allow API calls without Telegram `initData` (plain browser access). **Anyone who can reach the port can control the TV** — use only on a trusted network |
 
 See [`.env.example`](.env.example) for a template.
@@ -98,10 +101,20 @@ How the UI picks its backend:
 | --- | --- | --- |
 | `GET` | `/api/state` | Current state: `{"driver":"mock","live":true,"seq":3,"state":{"power":true,"volume":21,"muted":false,"channel":5,"source":"TV"}}`. `live` is `false` (and `state` is `null`) for real TV drivers, which cannot report state |
 | `POST` | `/api/key` | Send a key: body `{"key":"KEY_VOLUP"}`. Supported keys: `KEY_POWER`, `KEY_VOLUP`, `KEY_VOLDOWN`, `KEY_MUTE`, `KEY_CHUP`, `KEY_CHDOWN`, `KEY_SOURCE`, `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`, `KEY_RIGHT`, `KEY_ENTER`, `KEY_RETURN`, `KEY_HOME`, `KEY_MENU`, `KEY_0`…`KEY_9` |
+| `POST` | `/api/app` | Launch an app: `{"app":"youtube"}`, or play a video: `{"app":"youtube","videoId":"dQw4w9WgXcQ","title":"…"}` (`501` for drivers that cannot launch apps) |
+| `GET` | `/api/youtube/search?q=…` | Search YouTube: `{"results":[{"id","title","channel","duration","thumbnail"}]}` |
 | `GET` | `/api/events` | Server-sent events stream (`event: state`) pushed after every key press — including presses from the bot's inline keyboard |
 | `GET` | `/healthz` | Liveness probe |
 
 **Authentication.** API requests must carry the Telegram Mini App `initData` in `Authorization: tma <initData>` (or `X-Telegram-Init-Data`). The server verifies the HMAC-SHA256 signature with `TELEGRAM_TOKEN` [as documented by Telegram](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app), rejects data older than 24 hours, and only accepts users from `ALLOWED_USER_IDS`. With `WEB_DEV_MODE=true`, requests without `initData` are allowed (requests that do carry `initData` are still verified).
+
+### YouTube
+
+- **Open YouTube**: the ▶️ **YouTube** button (bot keyboard and web remote) launches the YouTube app (Tizen app ID `111299001912`).
+- **Search and play**: `/yt <query>` in the bot replies with the top results as buttons; in the web remote tap 🔍 **Search**, pick a video, and it starts playing on the TV.
+- **How it reaches the TV**: the `samsung` driver sends the `ed.apps.launch` event over the remote-control WebSocket with `metaTag=v=<videoID>` and falls back to the REST API (`POST http://<TV_IP>:8001/api/v2/applications/111299001912`). The REST fallback can only open the app, not a specific video. The `samsung_legacy` driver (port `55000`) only sends key codes, so it reports app launching as unsupported. The `mock` driver shows the YouTube screen with the playing video's title and thumbnail.
+- **Search backend**: without `YOUTUBE_API_KEY`, the server queries YouTube's public web client ("innertube") search endpoint, which needs no key. That endpoint is unofficial and may change; set `YOUTUBE_API_KEY` for the official Data API v3 (100 quota units per search).
+- Search runs on the Go server, so on the standalone GitHub Pages demo it is available only after connecting to an `rtv` server (Settings → API base URL). The demo TV can still open the YouTube app.
 
 ### Opening the Mini App from the bot
 
@@ -120,7 +133,7 @@ Alternatively, point `WEBAPP_URL` straight at the Go app (`WEBAPP_URL=https://<y
 Either Pages source works:
 
 - **GitHub Actions** (recommended): **Settings → Pages → Build and deployment → Source: GitHub Actions**. The workflow publishes `web/` as the site root.
-- **Deploy from a branch** (`main`, `/`): the whole repository is published, the UI is at `/rtv/web/`, and the root [`index.html`](index.html) redirects there (keeping the query string and the Telegram init data hash). The workflow's deploy step fails in this mode and can be ignored.
+- **Deploy from a branch** (`main`, `/`): the whole repository is published, the UI is at `/rtv/web/`, and the root [`index.html`](index.html) redirects there (keeping the query string and the Telegram init data hash). The workflow detects this mode and skips its deploy.
 
 ---
 

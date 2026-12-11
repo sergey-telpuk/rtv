@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -19,11 +20,11 @@ import (
 )
 
 const (
-	defaultSamsungAppName  = "RTV Telegram Bot"
-	defaultSamsungTLSPort  = 8002
-	defaultSamsungWSPort   = 8001
-	defaultHandshakeWait   = 15 * time.Second
-	defaultWriteTimeout    = 5 * time.Second
+	defaultSamsungAppName = "RTV Telegram Bot"
+	defaultSamsungTLSPort = 8002
+	defaultSamsungWSPort  = 8001
+	defaultHandshakeWait  = 15 * time.Second
+	defaultWriteTimeout   = 5 * time.Second
 )
 
 // SamsungConfig configures the Samsung Smart TV Tizen WebSocket driver.
@@ -245,15 +246,90 @@ func (s *SamsungController) writeKeyLocked(ctx context.Context, key Key) error {
 		},
 	}
 
+	if err := s.writeJSONLocked(ctx, cmd); err != nil {
+		return fmt.Errorf("send key %s: %w", key, err)
+	}
+	return nil
+}
+
+func (s *SamsungController) writeJSONLocked(ctx context.Context, v any) error {
 	deadline := time.Now().Add(defaultWriteTimeout)
 	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
 		deadline = ctxDeadline
 	}
 	_ = s.conn.SetWriteDeadline(deadline)
 	defer func() { _ = s.conn.SetWriteDeadline(time.Time{}) }()
+	return s.conn.WriteJSON(v)
+}
 
-	if err := s.conn.WriteJSON(cmd); err != nil {
-		return fmt.Errorf("send key %s: %w", key, err)
+type samsungAppLaunchCommand struct {
+	Method string                 `json:"method"`
+	Params samsungAppLaunchParams `json:"params"`
+}
+
+type samsungAppLaunchParams struct {
+	Event string               `json:"event"`
+	To    string               `json:"to"`
+	Data  samsungAppLaunchData `json:"data"`
+}
+
+type samsungAppLaunchData struct {
+	AppID      string `json:"appId"`
+	ActionType string `json:"action_type"`
+	MetaTag    string `json:"metaTag,omitempty"`
+}
+
+// LaunchApp starts a Tizen app via the "ed.apps.launch" WebSocket event, falling back to
+// the REST API (POST /api/v2/applications/<id> on port 8001). The REST fallback cannot
+// pass a video, so the app then opens on its home screen.
+func (s *SamsungController) LaunchApp(ctx context.Context, app App, opts LaunchOptions) error {
+	cmd := samsungAppLaunchCommand{
+		Method: "ms.channel.emit",
+		Params: samsungAppLaunchParams{
+			Event: "ed.apps.launch",
+			To:    "host",
+			Data:  samsungAppLaunchData{AppID: app.ID, ActionType: "DEEP_LINK", MetaTag: opts.deepLink()},
+		},
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	wsErr := s.connectLocked(ctx)
+	if wsErr == nil {
+		if wsErr = s.writeJSONLocked(ctx, cmd); wsErr != nil {
+			s.closeConnLocked()
+			if wsErr = s.connectLocked(ctx); wsErr == nil {
+				if wsErr = s.writeJSONLocked(ctx, cmd); wsErr != nil {
+					s.closeConnLocked()
+				}
+			}
+		}
+	}
+	if wsErr == nil {
+		return nil
+	}
+
+	if restErr := s.launchAppRESTLocked(ctx, app); restErr != nil {
+		return fmt.Errorf("launch %s: websocket: %v; rest: %w", app.Name, wsErr, restErr)
+	}
+	return nil
+}
+
+func (s *SamsungController) launchAppRESTLocked(ctx context.Context, app App) error {
+	endpoint := fmt.Sprintf("http://%s/api/v2/applications/%s",
+		net.JoinHostPort(s.cfg.Host, fmt.Sprintf("%d", defaultSamsungWSPort)), url.PathEscape(app.ID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := (&http.Client{Timeout: defaultHandshakeWait}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("unexpected status %s from %s", resp.Status, endpoint)
 	}
 	return nil
 }

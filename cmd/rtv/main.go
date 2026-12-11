@@ -14,6 +14,7 @@ import (
 	"github.com/sergey-telpuk/rtv/internal/telegram"
 	"github.com/sergey-telpuk/rtv/internal/tv"
 	"github.com/sergey-telpuk/rtv/internal/webapi"
+	"github.com/sergey-telpuk/rtv/internal/youtube"
 )
 
 func main() {
@@ -46,8 +47,15 @@ func main() {
 		logger.Warn("WEB_DEV_MODE is enabled: anyone who can reach the web UI port can control the TV")
 	}
 
+	ytClient := youtube.NewClient(cfg.YouTubeAPIKey)
+	if ytClient.UsesAPIKey() {
+		logger.Info("youtube search uses the YouTube Data API (YOUTUBE_API_KEY)")
+	}
+
 	tgClient := telegram.NewClient(cfg.TelegramToken)
-	tgBot := bot.New(tgClient, controller, cfg.AllowedUserIDs, logger).WithWebAppURL(cfg.WebAppLaunchURL())
+	tgBot := bot.New(tgClient, controller, cfg.AllowedUserIDs, logger).
+		WithWebAppURL(cfg.WebAppLaunchURL()).
+		WithYouTube(ytClient)
 
 	webServer := webapi.New(webapi.Config{
 		Addr:         fmt.Sprintf(":%d", cfg.WebPort),
@@ -55,6 +63,7 @@ func main() {
 		AllowedUsers: cfg.AllowedUserIDs,
 		DevMode:      cfg.WebDevMode,
 		CORSOrigins:  cfg.WebCORSOrigins,
+		YouTube:      ytClient,
 	}, controller, logger)
 
 	runCtx, cancel := context.WithCancel(ctx)

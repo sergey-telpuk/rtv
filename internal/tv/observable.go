@@ -6,11 +6,14 @@ import (
 	"time"
 )
 
-// KeyEvent describes a key that was successfully delivered to the TV.
+// KeyEvent describes a key or app launch that was successfully delivered to the TV.
+// Exactly one of Key and App is set; Video is set for app launches that play a video.
 type KeyEvent struct {
-	Seq  uint64
-	Key  Key
-	Time time.Time
+	Seq   uint64
+	Key   Key
+	App   string
+	Video LaunchOptions
+	Time  time.Time
 }
 
 // StateReporter is implemented by controllers that can report the emulated TV state.
@@ -56,18 +59,39 @@ func (o *ObservableController) SendKeyEvent(ctx context.Context, key Key) (KeyEv
 	if err := o.inner.SendKey(ctx, key); err != nil {
 		return KeyEvent{}, err
 	}
+	return o.publish(KeyEvent{Key: key}), nil
+}
 
+// LaunchApp launches app when the wrapped controller supports it.
+func (o *ObservableController) LaunchApp(ctx context.Context, app App, opts LaunchOptions) error {
+	_, err := o.LaunchAppEvent(ctx, app, opts)
+	return err
+}
+
+// LaunchAppEvent launches app and returns the published event.
+func (o *ObservableController) LaunchAppEvent(ctx context.Context, app App, opts LaunchOptions) (KeyEvent, error) {
+	o.sendMu.Lock()
+	defer o.sendMu.Unlock()
+
+	if err := LaunchApp(ctx, o.inner, app, opts); err != nil {
+		return KeyEvent{}, err
+	}
+	return o.publish(KeyEvent{App: app.Name, Video: opts}), nil
+}
+
+func (o *ObservableController) publish(ev KeyEvent) KeyEvent {
 	o.mu.Lock()
+	defer o.mu.Unlock()
 	o.seq++
-	ev := KeyEvent{Seq: o.seq, Key: key, Time: time.Now()}
+	ev.Seq = o.seq
+	ev.Time = time.Now()
 	for ch := range o.subs {
 		select {
 		case ch <- ev:
 		default:
 		}
 	}
-	o.mu.Unlock()
-	return ev, nil
+	return ev
 }
 
 // Seq returns the sequence number of the last published event.

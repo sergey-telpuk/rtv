@@ -35,6 +35,7 @@ type Config struct {
 	PublicAPIURL   string
 	WebCORSOrigins []string
 	WebDevMode     bool
+	YouTubeAPIKey  string
 }
 
 // LoadFromEnv loads configuration from the process environment.
@@ -170,6 +171,7 @@ func Load(getenv func(string) string) (*Config, error) {
 		PublicAPIURL:   publicAPIURL,
 		WebCORSOrigins: corsOrigins,
 		WebDevMode:     webDevMode,
+		YouTubeAPIKey:  strings.TrimSpace(getenv("YOUTUBE_API_KEY")),
 	}, nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sergey-telpuk/rtv/internal/tv"
+	"github.com/sergey-telpuk/rtv/internal/youtube"
 	webui "github.com/sergey-telpuk/rtv/web"
 )
 
@@ -19,7 +20,9 @@ const (
 	defaultInitDataMaxAge = 24 * time.Hour
 	keyActionTimeout      = 15 * time.Second
 	sseHeartbeat          = 20 * time.Second
-	maxKeyBodyBytes       = 1 << 10
+	maxKeyBodyBytes       = 4 << 10
+	maxTitleLength        = 140
+	searchResultLimit     = 12
 )
 
 // Config configures the web UI server.
@@ -34,6 +37,8 @@ type Config struct {
 	DevMode bool
 	// InitDataMaxAge limits how old initData may be; defaults to 24h.
 	InitDataMaxAge time.Duration
+	// YouTube searches videos for GET /api/youtube/search; nil disables search.
+	YouTube youtube.Searcher
 	// CORSOrigins lists browser origins (e.g. the GitHub Pages UI) allowed to call the API; "*" allows any.
 	CORSOrigins []string
 }
@@ -71,6 +76,8 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/state", s.requireAuth(s.handleState))
 	mux.HandleFunc("POST /api/key", s.requireAuth(s.handleKey))
+	mux.HandleFunc("POST /api/app", s.requireAuth(s.handleApp))
+	mux.HandleFunc("GET /api/youtube/search", s.requireAuth(s.handleYouTubeSearch))
 	mux.HandleFunc("GET /api/events", s.requireAuth(s.handleEvents))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -183,11 +190,18 @@ func initDataFromRequest(r *http.Request) string {
 }
 
 type tvState struct {
-	Power   bool   `json:"power"`
-	Volume  int    `json:"volume"`
-	Muted   bool   `json:"muted"`
-	Channel int    `json:"channel"`
-	Source  string `json:"source"`
+	Power   bool       `json:"power"`
+	Volume  int        `json:"volume"`
+	Muted   bool       `json:"muted"`
+	Channel int        `json:"channel"`
+	Source  string     `json:"source"`
+	App     string     `json:"app"`
+	Video   *videoInfo `json:"video"`
+}
+
+type videoInfo struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
 }
 
 type stateResponse struct {
@@ -196,6 +210,7 @@ type stateResponse struct {
 	Seq    uint64   `json:"seq"`
 	State  *tvState `json:"state"`
 	Key    string   `json:"key,omitempty"`
+	App    string   `json:"app,omitempty"`
 	Label  string   `json:"label,omitempty"`
 }
 
@@ -209,6 +224,10 @@ func (s *Server) snapshot(seq uint64) stateResponse {
 			Muted:   st.Muted,
 			Channel: st.Channel,
 			Source:  st.Source,
+			App:     st.App,
+		}
+		if st.VideoID != "" {
+			resp.State.Video = &videoInfo{ID: st.VideoID, Title: st.VideoTitle}
 		}
 	}
 	return resp
@@ -216,6 +235,18 @@ func (s *Server) snapshot(seq uint64) stateResponse {
 
 func (s *Server) eventSnapshot(ev tv.KeyEvent) stateResponse {
 	resp := s.snapshot(ev.Seq)
+	if ev.App != "" {
+		resp.App = ev.App
+		resp.Label = ev.App
+		if ev.Video.VideoID != "" {
+			title := ev.Video.Title
+			if title == "" {
+				title = ev.Video.VideoID
+			}
+			resp.Label = "▶ " + title
+		}
+		return resp
+	}
 	resp.Key = string(ev.Key)
 	resp.Label = tv.KeyLabel(ev.Key)
 	return resp
@@ -251,6 +282,77 @@ func (s *Server) handleKey(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Info("web UI sent key", "key", key, "user_id", userID)
 	writeJSON(w, http.StatusOK, s.eventSnapshot(ev))
+}
+
+func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		App     string `json:"app"`
+		VideoID string `json:"videoId"`
+		Title   string `json:"title"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxKeyBodyBytes)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON body.")
+		return
+	}
+	app, ok := tv.AppBySlug(req.App)
+	if !ok {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("Unsupported app %q.", req.App))
+		return
+	}
+	opts := tv.LaunchOptions{VideoID: strings.TrimSpace(req.VideoID), Title: truncate(strings.TrimSpace(req.Title), maxTitleLength)}
+	if opts.VideoID != "" && (app != tv.AppYouTube || !tv.ValidYouTubeID(opts.VideoID)) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid video ID %q.", req.VideoID))
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), keyActionTimeout)
+	defer cancel()
+
+	userID, _ := r.Context().Value(ctxKey{}).(int64)
+	ev, err := s.tv.LaunchAppEvent(ctx, app, opts)
+	if err != nil {
+		s.logger.Error("web UI failed to launch app", "app", app.Name, "user_id", userID, "error", err)
+		status := http.StatusBadGateway
+		if errors.Is(err, tv.ErrAppLaunchUnsupported) {
+			status = http.StatusNotImplemented
+		}
+		writeError(w, status, fmt.Sprintf("Cannot open %s: %v", app.Name, err))
+		return
+	}
+	s.logger.Info("web UI launched app", "app", app.Name, "video_id", opts.VideoID, "user_id", userID)
+	writeJSON(w, http.StatusOK, s.eventSnapshot(ev))
+}
+
+func (s *Server) handleYouTubeSearch(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.YouTube == nil {
+		writeError(w, http.StatusNotImplemented, "YouTube search is disabled on this server.")
+		return
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if query == "" {
+		writeError(w, http.StatusBadRequest, "Enter something to search for.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), keyActionTimeout)
+	defer cancel()
+	videos, err := s.cfg.YouTube.Search(ctx, query, searchResultLimit)
+	if err != nil {
+		s.logger.Error("youtube search failed", "error", err)
+		writeError(w, http.StatusBadGateway, "YouTube search failed. Please try again.")
+		return
+	}
+	if videos == nil {
+		videos = []youtube.Video{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": videos})
+}
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

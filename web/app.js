@@ -26,7 +26,13 @@
     msg: $('screenMessage'), msgTitle: $('screenMessageTitle'), msgText: $('screenMessageText'),
     settings: $('settings'), settingsForm: $('settingsForm'), apiInput: $('apiInput'),
     settingsStatus: $('settingsStatus'),
+    ytThumb: $('ytThumb'), ytTitle: $('ytTitle'),
+    searchSheet: $('searchSheet'), searchForm: $('searchForm'), searchInput: $('searchInput'),
+    searchSubmit: $('searchSubmit'), searchStatus: $('searchStatus'), searchResults: $('searchResults'),
   };
+  const APP_NAMES = { youtube: 'YouTube' };
+  const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+  const APP_CLOSING_KEYS = new Set(['KEY_POWER', 'KEY_RETURN', 'KEY_HOME', 'KEY_SOURCE', 'KEY_CHUP', 'KEY_CHDOWN']);
 
   // ---------- Built-in demo TV (mirrors the Go mock driver) ----------
 
@@ -41,7 +47,7 @@
     }
 
     reset(persist = true) {
-      this.state = { power: true, volume: 20, muted: false, channel: 1, sourceIdx: 0 };
+      this.state = { power: true, volume: 20, muted: false, channel: 1, sourceIdx: 0, app: '', video: null };
       this.digits = '';
       if (persist) this.save();
     }
@@ -54,10 +60,25 @@
       const s = this.state;
       const snap = {
         driver: 'demo', live: true, seq: this.seq,
-        state: { power: s.power, volume: s.volume, muted: s.muted, channel: s.channel, source: SOURCES[s.sourceIdx] },
+        state: {
+          power: s.power, volume: s.volume, muted: s.muted, channel: s.channel, source: SOURCES[s.sourceIdx],
+          app: s.app || '', video: s.video || null,
+        },
       };
       if (key) { snap.key = key; snap.label = KEY_LABELS[key] || key; }
       return snap;
+    }
+
+    launch(slug) {
+      const name = APP_NAMES[slug];
+      if (!name) throw new Error(`Unsupported app "${slug}"`);
+      if (!this.state.power) throw new Error(`Cannot open ${name}: TV is powered off`);
+      this.seq++;
+      this.digits = '';
+      this.state.app = name;
+      this.state.video = null;
+      this.save();
+      return Object.assign(this.snapshot(), { app: name, label: name });
     }
 
     press(key) {
@@ -66,8 +87,11 @@
       this.seq++;
       if (!s.power && key !== 'KEY_POWER') return this.snapshot(key);
 
+      if (APP_CLOSING_KEYS.has(key)) { s.app = ''; s.video = null; }
       const digit = /^KEY_(\d)$/.exec(key);
       if (digit) {
+        s.app = '';
+        s.video = null;
         if (this.digits.length >= 3) this.digits = '';
         this.digits += digit[1];
         const n = parseInt(this.digits, 10);
@@ -111,7 +135,7 @@
       return h;
     }
 
-    async request(path, opts = {}) {
+    async request(path, opts = {}, expectState = true) {
       let res;
       try {
         res = await fetch(this.url(path), Object.assign({ cache: 'no-store' }, opts, { headers: this.headers(opts.headers) }));
@@ -121,7 +145,7 @@
       let body = null;
       try { body = await res.json(); } catch (_) { /* non-JSON response */ }
       if (!res.ok) throw new ApiError((body && body.error) || `HTTP ${res.status}`, res.status);
-      if (!body || typeof body.driver !== 'string') throw new ApiError('Unexpected API response.', res.status);
+      if (!body || (expectState && typeof body.driver !== 'string')) throw new ApiError('Unexpected API response.', res.status);
       return body;
     }
 
@@ -133,6 +157,19 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key }),
       });
+    }
+
+    launch(app, video) {
+      return this.request('api/app', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.assign({ app }, video ? { videoId: video.id, title: video.title } : {})),
+      });
+    }
+
+    async search(query) {
+      const body = await this.request(`api/youtube/search?q=${encodeURIComponent(query)}`, {}, false);
+      return Array.isArray(body.results) ? body.results : [];
     }
 
     // Server-sent events read via fetch so the Telegram initData header can be sent.
@@ -238,6 +275,13 @@
     el.artTitle.textContent = `Channel ${s.channel}`;
     el.sourceChip.textContent = s.source;
     el.sourceName.textContent = s.source;
+    const video = s.app && s.video && VIDEO_ID.test(s.video.id) ? s.video : null;
+    el.tv.dataset.app = s.app === 'YouTube' ? 'youtube' : '';
+    el.tv.dataset.video = String(!!video);
+    if (video) {
+      el.ytTitle.textContent = video.title || video.id;
+      el.ytThumb.style.backgroundImage = `url("https://i.ytimg.com/vi/${video.id}/hqdefault.jpg")`;
+    }
     el.volFill.style.width = `${Math.max(0, Math.min(100, s.volume))}%`;
     el.volNum.textContent = String(s.volume);
 
@@ -255,6 +299,7 @@
     if (!initial && snap.seq <= lastSeq) return;
     lastSeq = snap.seq;
     render(snap);
+    if (snap.app && !initial) showToast(snap.label || snap.app);
     if (snap.key && !initial) {
       let label = snap.label || KEY_LABELS[snap.key] || snap.key;
       if (snap.state && !snap.state.power && snap.key !== 'KEY_POWER') label += ' · TV is off';
@@ -385,6 +430,26 @@
     }
   }
 
+  async function launchApp(slug, video, button) {
+    if (el.remote.getAttribute('aria-disabled') === 'true') return false;
+    haptic();
+    try {
+      if (mode === 'demo') {
+        apply(demo.launch(slug), false);
+        return true;
+      }
+      if (mode !== 'api' || !backend) return false;
+      if (button) button.classList.add('pending');
+      apply(await backend.launch(slug, video), false);
+      return true;
+    } catch (err) {
+      showToast(err.message || 'Request failed', true);
+      return false;
+    } finally {
+      if (button) button.classList.remove('pending');
+    }
+  }
+
   function haptic() {
     try { if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light'); } catch (_) { /* unsupported client */ }
   }
@@ -398,6 +463,14 @@
   }
 
   el.remote.addEventListener('pointerdown', (e) => {
+    const appBtn = e.target.closest('[data-app]');
+    if (appBtn && e.button <= 0) {
+      e.preventDefault();
+      appBtn.classList.add('pressed');
+      setTimeout(() => appBtn.classList.remove('pressed'), 140);
+      launchApp(appBtn.dataset.app, null, appBtn);
+      return;
+    }
     const btn = e.target.closest('[data-key]');
     if (!btn || e.button > 0) return;
     e.preventDefault();
@@ -422,6 +495,8 @@
 
   // Keyboard activation of a focused button (pointer presses are handled above).
   el.remote.addEventListener('click', (e) => {
+    const appBtn = e.target.closest('[data-app]');
+    if (appBtn && e.detail === 0) launchApp(appBtn.dataset.app, null, appBtn);
     const btn = e.target.closest('[data-key]');
     if (btn && e.detail === 0) press(btn.dataset.key, btn);
   });
@@ -437,10 +512,12 @@
   };
 
   document.addEventListener('keydown', (e) => {
-    if (el.settings.open || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (el.settings.open || el.searchSheet.open || e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (k === '/') { e.preventDefault(); openSearch(); return; }
+    if (k === 'y') { e.preventDefault(); launchApp('youtube', null, el.remote.querySelector('[data-app="youtube"]')); return; }
     const key = /^[0-9]$/.test(k) ? `KEY_${k}` : KEYMAP[k];
     if (!key) return;
     if (k === 'Enter' && document.activeElement && document.activeElement.matches('[data-key]')) return;
@@ -452,6 +529,99 @@
     }
     press(key, btn);
   });
+
+  // ---------- YouTube search ----------
+
+  function setSearchStatus(text, isError) {
+    el.searchStatus.textContent = text;
+    el.searchStatus.classList.toggle('error', !!isError);
+  }
+
+  function openSearch() {
+    if (el.remote.getAttribute('aria-disabled') === 'true') return;
+    const demoMode = mode === 'demo';
+    el.searchInput.disabled = demoMode;
+    el.searchSubmit.disabled = demoMode;
+    if (demoMode) {
+      el.searchResults.replaceChildren();
+      setSearchStatus('Search runs on the rtv server. Connect one in Settings (⚙ → API base URL). The demo TV can still open the YouTube app.');
+    } else if (!el.searchResults.children.length) {
+      setSearchStatus('Find a video and tap it to play on the TV.');
+    }
+    el.searchSheet.showModal();
+    if (!demoMode) {
+      el.searchInput.focus();
+      el.searchInput.select();
+    }
+  }
+
+  function renderResults(results) {
+    el.searchResults.replaceChildren(...results.filter((v) => v && VIDEO_ID.test(v.id)).map((v) => {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'search-result';
+      const thumb = document.createElement('div');
+      thumb.className = 'search-thumb';
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.alt = '';
+      img.src = `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`;
+      thumb.append(img);
+      if (v.duration) {
+        const d = document.createElement('span');
+        d.className = 'search-duration';
+        d.textContent = v.duration;
+        thumb.append(d);
+      }
+      const meta = document.createElement('div');
+      meta.className = 'search-meta';
+      const title = document.createElement('div');
+      title.className = 'search-title';
+      title.textContent = v.title;
+      const channel = document.createElement('div');
+      channel.className = 'search-channel';
+      channel.textContent = v.channel || '';
+      meta.append(title, channel);
+      btn.append(thumb, meta);
+      btn.addEventListener('click', async () => {
+        btn.classList.add('pending');
+        const ok = await launchApp('youtube', { id: v.id, title: v.title }, null);
+        btn.classList.remove('pending');
+        if (ok) {
+          el.searchResults.querySelectorAll('.playing').forEach((n) => n.classList.remove('playing'));
+          btn.classList.add('playing');
+          el.searchSheet.close();
+        }
+      });
+      li.append(btn);
+      return li;
+    }));
+  }
+
+  let searchToken = 0;
+  el.searchForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const query = el.searchInput.value.trim();
+    if (!query || mode !== 'api' || !backend) return;
+    const token = ++searchToken;
+    el.searchSubmit.disabled = true;
+    setSearchStatus('Searching…');
+    try {
+      const results = await backend.search(query);
+      if (token !== searchToken) return;
+      renderResults(results);
+      setSearchStatus(results.length ? `${results.length} results — tap a video to play it on the TV.` : 'Nothing found.');
+    } catch (err) {
+      if (token === searchToken) setSearchStatus(err.message || 'Search failed.', true);
+    } finally {
+      if (token === searchToken) el.searchSubmit.disabled = false;
+    }
+  });
+
+  $('searchBtn').addEventListener('click', openSearch);
+  $('closeSearchBtn').addEventListener('click', () => el.searchSheet.close());
+  el.searchSheet.addEventListener('click', (e) => { if (e.target === el.searchSheet) el.searchSheet.close(); });
 
   // ---------- Settings ----------
 

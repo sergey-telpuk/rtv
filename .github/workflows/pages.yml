@@ -24,23 +24,39 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # With "Deploy from a branch" GitHub publishes the repository itself (UI at /web/),
+      # so this workflow only deploys when the Pages source is "GitHub Actions".
+      - name: Check Pages source
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          type=$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq .build_type 2>/dev/null || echo none)
+          echo "build_type=$type" >> "$GITHUB_OUTPUT"
+          if [ "$type" != "workflow" ]; then
+            echo "::notice::Pages source is '$type', not 'GitHub Actions'; skipping deploy."
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.source.outputs.build_type == 'workflow'
 
       - name: Configure Pages
+        if: steps.source.outputs.build_type == 'workflow'
         uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       - name: Assemble site
+        if: steps.source.outputs.build_type == 'workflow'
         run: |
           mkdir -p _site
           cp web/index.html web/app.css web/app.js web/icon.svg _site/
           touch _site/.nojekyll
 
       - uses: actions/upload-pages-artifact@v3
+        if: steps.source.outputs.build_type == 'workflow'
         with:
           path: _site
 
       - name: Deploy
         id: deployment
+        if: steps.source.outputs.build_type == 'workflow'
         uses: actions/deploy-pages@v4

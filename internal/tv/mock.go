@@ -2,6 +2,7 @@ package tv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"sync"
@@ -16,8 +17,13 @@ type MockState struct {
 	Muted   bool
 	Channel int
 	Source  string
-	LastKey Key
-	History []Key
+	// App is the name of the running app (e.g. "YouTube"), empty when watching a source.
+	App string
+	// VideoID and VideoTitle describe the video playing in the app, if any.
+	VideoID    string
+	VideoTitle string
+	LastKey    Key
+	History    []Key
 }
 
 // MockController emulates a Samsung TV in memory for tests and local development.
@@ -31,6 +37,8 @@ type MockController struct {
 	lastKey   Key
 	history   []Key
 	digits    []byte
+	app       string
+	video     LaunchOptions
 	closed    bool
 }
 
@@ -71,7 +79,13 @@ func (m *MockController) SendKey(ctx context.Context, key Key) error {
 		return nil
 	}
 
+	switch key {
+	case KeyPower, KeyReturn, KeyHome, KeySource, KeyChUp, KeyChDown:
+		m.closeAppLocked()
+	}
+
 	if digit, ok := DigitValue(key); ok {
+		m.closeAppLocked()
 		if len(m.digits) >= maxChannelDigits {
 			m.digits = m.digits[:0]
 		}
@@ -119,14 +133,44 @@ func (m *MockController) State() MockState {
 	copy(hist, m.history)
 
 	return MockState{
-		PowerOn: m.powerOn,
-		Volume:  m.volume,
-		Muted:   m.muted,
-		Channel: m.channel,
-		Source:  mockSources[m.sourceIdx],
-		LastKey: m.lastKey,
-		History: hist,
+		PowerOn:    m.powerOn,
+		Volume:     m.volume,
+		Muted:      m.muted,
+		Channel:    m.channel,
+		Source:     mockSources[m.sourceIdx],
+		App:        m.app,
+		VideoID:    m.video.VideoID,
+		VideoTitle: m.video.Title,
+		LastKey:    m.lastKey,
+		History:    hist,
 	}
+}
+
+// LaunchApp opens app on the emulated TV. Back, Home, Source, channel keys and Power close it.
+func (m *MockController) LaunchApp(ctx context.Context, app App, opts LaunchOptions) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return fmt.Errorf("mock controller is closed")
+	}
+	if !m.powerOn {
+		return errors.New("TV is powered off")
+	}
+	m.digits = m.digits[:0]
+	m.app = app.Name
+	m.video = opts
+	if m.video.VideoID != "" && m.video.Title == "" {
+		m.video.Title = m.video.VideoID
+	}
+	return nil
+}
+
+func (m *MockController) closeAppLocked() {
+	m.app = ""
+	m.video = LaunchOptions{}
 }
 
 func (m *MockController) Close() error {
